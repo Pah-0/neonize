@@ -34,6 +34,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waMsgApplication"
+	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
@@ -124,6 +125,28 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 		return whatsmeow.PairClientAndroid
 	default:
 		return whatsmeow.PairClientUnknown
+	}
+}
+
+// applyAndroidDeviceProps aligns the login payload with Baileys' Android
+// companion registration when the merged device props describe an Android
+// phone. WhatsApp only fans out view-once messages to phone-class
+// companions, and an ANDROID_PHONE registration carrying whatsmeow's
+// default WEB user agent (with webInfo) gets rate-limited (429) on the
+// login info query. The whatsmeow package-level payloads are cloned per
+// connection, so adjusting them here is enough.
+func applyAndroidDeviceProps() {
+	if store.DeviceProps.GetPlatformType() != waCompanionReg.DeviceProps_ANDROID_PHONE {
+		return
+	}
+	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_ANDROID.Enum()
+	store.BaseClientPayload.WebInfo = nil
+	store.BaseClientPayload.UserAgent.OsVersion = proto.String("0.1")
+	store.BaseClientPayload.UserAgent.OsBuildNumber = proto.String("0.1")
+	store.DeviceProps.Version = &waCompanionReg.DeviceProps_AppVersion{
+		Primary:   proto.Uint32(10),
+		Secondary: proto.Uint32(15),
+		Tertiary:  proto.Uint32(7),
 	}
 }
 
@@ -808,6 +831,7 @@ func Neonize(db *C.char, id *C.char, JIDByte *C.uchar, JIDSize C.int, newDevice 
 		return C.CString(err_device.Error())
 	}
 	proto.Merge(store.DeviceProps, &deviceProps)
+	applyAndroidDeviceProps()
 	clientLog := utils.NewLogger("Client", C.GoString(logLevel), utils.Callback(logCb))
 	client := whatsmeow.NewClient(deviceStore, clientLog)
 	clients[uuid] = client
