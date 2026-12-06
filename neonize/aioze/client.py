@@ -5,7 +5,6 @@ import base64
 import ctypes
 import json
 import logging
-import os
 import re
 import struct
 import time
@@ -3908,25 +3907,9 @@ class NewAClient:
         """
 
         if client_type is None:
-            if self.device_props is not None:
-                client_type = ClientType.from_platform(self.device_props.platformType)
-            elif os.environ.get("NEONIZE_EXPERIMENTAL_ANDROID_CLIENT") == "1":
-                # Experimental: pair as an Android phone-class companion
-                # (WhatsApp only fans out view-once messages to those).
-                # Requires a goneonize lib built with Android client support;
-                # older libs would silently pair as Unknown instead.
-                client_type = ClientType.ANDROID
-            else:
-                client_type = ClientType.FIREFOX
-        if (
-            client_type is ClientType.ANDROID
-            and os.environ.get("NEONIZE_EXPERIMENTAL_ANDROID_CLIENT") != "1"
-        ):
-            _log_.warning(
-                "Android client type requires NEONIZE_EXPERIMENTAL_ANDROID_CLIENT=1 "
-                "and an updated goneonize lib; falling back to FIREFOX"
+            client_type = ClientType.from_platform(
+                self.device_props.platformType if self.device_props else None
             )
-            client_type = ClientType.FIREFOX
 
         pl = neonize_proto.PairPhoneParams(
             phone=phone,
@@ -4187,25 +4170,9 @@ class NewAClient:
         :type client_type: Optional[ClientType], optional
         """
         if client_type is None:
-            if self.device_props is not None:
-                client_type = ClientType.from_platform(self.device_props.platformType)
-            elif os.environ.get("NEONIZE_EXPERIMENTAL_ANDROID_CLIENT") == "1":
-                # Experimental: pair as an Android phone-class companion
-                # (WhatsApp only fans out view-once messages to those).
-                # Requires a goneonize lib built with Android client support;
-                # older libs would silently pair as Unknown instead.
-                client_type = ClientType.ANDROID
-            else:
-                client_type = ClientType.FIREFOX
-        if (
-            client_type is ClientType.ANDROID
-            and os.environ.get("NEONIZE_EXPERIMENTAL_ANDROID_CLIENT") != "1"
-        ):
-            _log_.warning(
-                "Android client type requires NEONIZE_EXPERIMENTAL_ANDROID_CLIENT=1 "
-                "and an updated goneonize lib; falling back to FIREFOX"
+            client_type = ClientType.from_platform(
+                self.device_props.platformType if self.device_props else None
             )
-            client_type = ClientType.FIREFOX
 
         pl = neonize_proto.PairPhoneParams(
             phone=phone,

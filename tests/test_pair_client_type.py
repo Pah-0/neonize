@@ -3,20 +3,11 @@ import os
 
 os.environ.setdefault("SPHINX", "1")
 
-import pytest
-
 from neonize.aioze.client import NewAClient
 from neonize.client import NewClient
 from neonize.proto.Neonize_pb2 import PairPhoneParams, PairPhoneReturnFunction
 from neonize.proto.waCompanionReg.WAWebProtobufsCompanionReg_pb2 import DeviceProps
 from neonize.utils.enum import ClientType
-
-ENV_VAR = "NEONIZE_EXPERIMENTAL_ANDROID_CLIENT"
-
-
-@pytest.fixture(autouse=True)
-def _android_env(monkeypatch):
-    monkeypatch.delenv(ENV_VAR, raising=False)
 
 
 class _FakeBinder:
@@ -75,15 +66,7 @@ def test_from_platform_mapping():
     assert ClientType.from_platform(999) is ClientType.FIREFOX
 
 
-def test_pair_phone_android_props_gated_without_env(monkeypatch):
-    client = _sync_client(_ANDROID_PROPS)
-    client.PairPhone("1234567890", True)
-    params = _params(client._NewClient__client.payloads[-1])
-    assert params.clientType == ClientType.FIREFOX.value
-
-
-def test_pair_phone_android_props_selects_android_client_with_env(monkeypatch):
-    monkeypatch.setenv(ENV_VAR, "1")
+def test_pair_phone_android_props_selects_android_client():
     client = _sync_client(_ANDROID_PROPS)
     code = client.PairPhone("1234567890", True)
     assert code == "123456"
@@ -92,35 +75,11 @@ def test_pair_phone_android_props_selects_android_client_with_env(monkeypatch):
     assert params.clientDisplayName.startswith("Android")
 
 
-def test_pair_phone_explicit_android_gated_without_env():
-    client = _sync_client()
-    client.PairPhone("1234567890", True, client_type=ClientType.ANDROID)
-    params = _params(client._NewClient__client.payloads[-1])
-    assert params.clientType == ClientType.FIREFOX.value
-
-
-def test_pair_phone_explicit_android_with_env(monkeypatch):
-    monkeypatch.setenv(ENV_VAR, "1")
+def test_pair_phone_explicit_android_client_type():
     client = _sync_client()
     client.PairPhone("1234567890", True, client_type=ClientType.ANDROID)
     params = _params(client._NewClient__client.payloads[-1])
     assert params.clientType == ClientType.ANDROID.value
-
-
-def test_pair_phone_env_defaults_to_android_without_props(monkeypatch):
-    monkeypatch.setenv(ENV_VAR, "1")
-    client = _sync_client()
-    client.PairPhone("1234567890", True)
-    params = _params(client._NewClient__client.payloads[-1])
-    assert params.clientType == ClientType.ANDROID.value
-
-
-def test_pair_phone_env_explicit_firefox_wins(monkeypatch):
-    monkeypatch.setenv(ENV_VAR, "1")
-    client = _sync_client()
-    client.PairPhone("1234567890", True, client_type=ClientType.FIREFOX)
-    params = _params(client._NewClient__client.payloads[-1])
-    assert params.clientType == ClientType.FIREFOX.value
 
 
 def test_pair_phone_firefox_props_selects_firefox_client():
@@ -137,31 +96,16 @@ def test_pair_phone_no_props_defaults_to_firefox():
     assert params.clientType == ClientType.FIREFOX.value
 
 
-def test_prepare_pair_phone_payload_android_props_with_env(monkeypatch):
-    monkeypatch.setenv(ENV_VAR, "1")
+def test_prepare_pair_phone_payload_android_props():
     client = _sync_client(_ANDROID_PROPS)
     params = _params(client.prepare_pair_phone_payload("1234567890", True))
     assert params.clientType == ClientType.ANDROID.value
     assert params.clientDisplayName.startswith("Android")
 
 
-def test_prepare_pair_phone_payload_android_props_gated_without_env():
-    client = _sync_client(_ANDROID_PROPS)
-    params = _params(client.prepare_pair_phone_payload("1234567890", True))
-    assert params.clientType == ClientType.FIREFOX.value
-
-
-def test_async_pair_phone_android_props_selects_android_client_with_env(monkeypatch):
-    monkeypatch.setenv(ENV_VAR, "1")
+def test_async_pair_phone_android_props_selects_android_client():
     client = _async_client(_ANDROID_PROPS)
     code = asyncio.run(client.PairPhone("1234567890", True))
     assert code == "123456"
     params = _params(client._NewAClient__client.payloads[-1])
     assert params.clientType == ClientType.ANDROID.value
-
-
-def test_async_pair_phone_android_props_gated_without_env():
-    client = _async_client(_ANDROID_PROPS)
-    asyncio.run(client.PairPhone("1234567890", True))
-    params = _params(client._NewAClient__client.payloads[-1])
-    assert params.clientType == ClientType.FIREFOX.value
