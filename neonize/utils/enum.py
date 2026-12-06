@@ -245,6 +245,8 @@ class ClientType(Enum):
         ELECTRON (int): Electron framework.
         UWP (int): Universal Windows Platform.
         OTHER (int): Other client types.
+        ANDROID (int): Android phone companion (receives view-once messages,
+            which WhatsApp no longer fans out to web-class companions).
     """
 
     UNKNOWN = 0
@@ -257,6 +259,7 @@ class ClientType(Enum):
     ELECTRON = 7
     UWP = 8
     OTHER = 9
+    ANDROID = 10
 
     @property
     def name(self) -> str:
@@ -267,6 +270,29 @@ class ClientType(Enum):
         :rtype: str
         """
         return super().name.title()
+
+    @classmethod
+    def from_platform(cls, platform_type: int | None) -> "ClientType":
+        """
+        Maps a DeviceProps platformType to a ClientType.
+
+        Unknown/missing platforms default to FIREFOX, preserving the
+        previous pairing fallback.
+        """
+        # DeviceProps.PlatformType values (waCompanionReg): CHROME=1,
+        # FIREFOX=2, IE=3, OPERA=4, SAFARI=5, EDGE=6, ANDROID_PHONE=16, UWP=21.
+        # These do not line up with the ClientType values above, so map
+        # them explicitly instead of constructing ClientType from the raw int.
+        return {
+            1: cls.CHROME,
+            2: cls.FIREFOX,
+            3: cls.IE,
+            4: cls.OPERA,
+            5: cls.SAFARI,
+            6: cls.EDGE,
+            16: cls.ANDROID,
+            21: cls.UWP,
+        }.get(platform_type or 0, cls.FIREFOX)
 
 
 class ClientName(Enum):

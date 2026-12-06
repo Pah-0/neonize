@@ -120,6 +120,8 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 		return whatsmeow.PairClientUWP
 	case 9:
 		return whatsmeow.PairClientOtherWebClient
+	case 10:
+		return whatsmeow.PairClientAndroid
 	default:
 		return whatsmeow.PairClientUnknown
 	}

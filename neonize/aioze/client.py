@@ -3907,13 +3907,9 @@ class NewAClient:
         """
 
         if client_type is None:
-            if self.device_props is None:
-                client_type = ClientType.FIREFOX
-            else:
-                try:
-                    client_type = ClientType(self.device_props.platformType)
-                except ValueError:
-                    client_type = ClientType.FIREFOX
+            client_type = ClientType.from_platform(
+                self.device_props.platformType if self.device_props else None
+            )
 
         pl = neonize_proto.PairPhoneParams(
             phone=phone,
@@ -4174,13 +4170,9 @@ class NewAClient:
         :type client_type: Optional[ClientType], optional
         """
         if client_type is None:
-            if self.device_props is None:
-                client_type = ClientType.FIREFOX
-            else:
-                try:
-                    client_type = ClientType(self.device_props.platformType)
-                except ValueError:
-                    client_type = ClientType.FIREFOX
+            client_type = ClientType.from_platform(
+                self.device_props.platformType if self.device_props else None
+            )
 
         pl = neonize_proto.PairPhoneParams(
             phone=phone,
