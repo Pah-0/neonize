@@ -53,6 +53,7 @@ Under the hood they call this helper to coerce the value into a `JID`:
         - send_interactive_message
         - send_fb_message
         - pin_message
+        - unpin_message
         - mark_read
         - upload
 

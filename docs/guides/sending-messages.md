@@ -114,9 +114,10 @@ An empty `reaction=""` removes an existing reaction.
 ```python
 client.pin_message(chat, sender_jid, message_id, seconds=604800)  # 7 days
 client.pin_message(chat, sender_jid, message_id)  # Always (never expires)
+client.unpin_message(chat, sender_jid, message_id)
 ```
 
-`seconds=1` unpins. `seconds=0` — or omitting `seconds` (or passing `None`) — pins forever, WhatsApp's "Always" duration.
+`seconds=0` — or omitting `seconds` (or passing `None`) — pins forever, WhatsApp's "Always" duration. Use `unpin_message` to unpin.
 
 ## Interactive Messages
 

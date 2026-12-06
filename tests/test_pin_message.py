@@ -65,14 +65,10 @@ def test_pin_message_explicit_none_and_zero_pin_forever():
     assert _last_duration(client, "_NewClient__client") == 0
 
 
-def test_pin_message_one_unpins():
+def test_pin_message_timed_durations_pass_through():
     client = _sync_client()
     client.pin_message(_jid("111"), _jid("222"), "MSGID", seconds=1)
     assert _last_duration(client, "_NewClient__client") == 1
-
-
-def test_pin_message_timed_duration_passes_through():
-    client = _sync_client()
     client.pin_message(_jid("111"), _jid("222"), "MSGID", seconds=604800)
     assert _last_duration(client, "_NewClient__client") == 604800
 
@@ -84,15 +80,21 @@ def test_pin_message_negative_seconds_rejected():
     assert client._NewClient__client.calls == []
 
 
+def test_unpin_message_sends_unpin_sentinel():
+    client = _sync_client()
+    client.unpin_message(_jid("111"), _jid("222"), "MSGID")
+    assert _last_duration(client, "_NewClient__client") == -1
+
+
 def test_async_pin_message_none_pins_forever():
     client = _async_client()
     asyncio.run(client.pin_message(_jid("111"), _jid("222"), "MSGID"))
     assert _last_duration(client, "_NewAClient__client") == 0
 
 
-def test_async_pin_message_one_unpins_and_negative_rejected():
+def test_async_unpin_message_and_negative_rejected():
     client = _async_client()
-    asyncio.run(client.pin_message(_jid("111"), _jid("222"), "MSGID", seconds=1))
-    assert _last_duration(client, "_NewAClient__client") == 1
+    asyncio.run(client.unpin_message(_jid("111"), _jid("222"), "MSGID"))
+    assert _last_duration(client, "_NewAClient__client") == -1
     with pytest.raises(ValueError, match="seconds must be >= 0"):
         asyncio.run(client.pin_message(_jid("111"), _jid("222"), "MSGID", seconds=-1))

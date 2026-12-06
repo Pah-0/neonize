@@ -2857,7 +2857,7 @@ class NewAClient:
         :param seconds: Pin duration in seconds (e.g. 86400 for 24 hours,
             604800 for 7 days, 2592000 for 30 days). Pass 0 or None (the
             default) to pin forever (WhatsApp's "Always" duration; the pin
-            never expires). Pass 1 to unpin the message.
+            never expires). Use unpin_message() to unpin.
         :type seconds: int | None
         :raises SendMessageError: If pinning or unpinning fails.
         :raises ValueError: If seconds is negative.
@@ -2881,6 +2881,35 @@ class NewAClient:
             len(sender_buf),
             message_id.encode(),
             duration,
+        )
+        model = SendMessageReturnFunction.FromString(protobytes)
+        if model.Error:
+            raise SendMessageError(model.Error)
+        return model.SendResponse
+
+    async def unpin_message(self, chat_jid: JID, sender_jid: JID, message_id: str):
+        """
+        Unpin a message in a chat.
+
+        :param chat_jid: JID of the chat containing the message.
+        :type chat_jid: JID
+        :param sender_jid: JID of the message sender.
+        :type sender_jid: JID
+        :param message_id: ID of the message to unpin.
+        :type message_id: str
+        :raises SendMessageError: If unpinning fails.
+        :return: The send response.
+        """
+        chat_buf = chat_jid.SerializeToString()
+        sender_buf = sender_jid.SerializeToString()
+        protobytes = await self.__client.PinMessage(
+            self.uuid,
+            chat_buf,
+            len(chat_buf),
+            sender_buf,
+            len(sender_buf),
+            message_id.encode(),
+            -1,  # internal sentinel: Go sends UNPIN_FOR_ALL
         )
         model = SendMessageReturnFunction.FromString(protobytes)
         if model.Error:
