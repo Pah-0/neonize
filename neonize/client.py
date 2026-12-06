@@ -2772,10 +2772,35 @@ class NewClient:
             raise GetJIDFromStoreError(model.Error)
         return model.Jid
 
-    def pin_message(self, chat_jid: JID, sender_jid: JID, message_id: str, seconds: int):
+    def pin_message(
+        self, chat_jid: JID, sender_jid: JID, message_id: str, seconds: int | None = None
+    ):
         """
-        Currently Non-functional
+        Pin or unpin a message in a chat.
+
+        :param chat_jid: JID of the chat containing the message.
+        :type chat_jid: JID
+        :param sender_jid: JID of the message sender.
+        :type sender_jid: JID
+        :param message_id: ID of the message to pin or unpin.
+        :type message_id: str
+        :param seconds: Pin duration in seconds (e.g. 86400 for 24 hours,
+            604800 for 7 days, 2592000 for 30 days). Pass 0 or None (the
+            default) to pin forever (WhatsApp's "Always" duration; the pin
+            never expires). Pass 1 to unpin the message.
+        :type seconds: int | None
+        :raises SendMessageError: If pinning or unpinning fails.
+        :raises ValueError: If seconds is negative.
+        :return: The send response.
         """
+        if seconds is None:
+            # Pin forever ("Always"): Go encodes 0 as PIN_FOR_ALL with an
+            # explicit 0 duration (no expiry).
+            duration = 0
+        elif seconds < 0:
+            raise ValueError("seconds must be >= 0, or None to pin forever")
+        else:
+            duration = seconds
         chat_buf = chat_jid.SerializeToString()
         sender_buf = sender_jid.SerializeToString()
         protobytes = self.__client.PinMessage(
@@ -2785,7 +2810,7 @@ class NewClient:
             sender_buf,
             len(sender_buf),
             message_id.encode(),
-            seconds,
+            duration,
         )
         model = SendMessageReturnFunction.FromString(protobytes)
         if model.Error:

@@ -685,17 +685,32 @@ func PinMessage(id *C.char, ChatJIDByte *C.uchar, ChatJIDSize C.int, SenderJIDBy
 	chat := utils.DecodeJidProto(&chat_jid)
 	sender := utils.DecodeJidProto(&sender_jid)
 	messageId := C.GoString(messageID)
+	// seconds selects the pin behaviour: 0 pins forever (WhatsApp's "Always"
+	// duration, sent as PIN_FOR_ALL with an explicit 0 duration), 1 unpins,
+	// and any value > 1 pins for that many seconds.
+	if seconds < 0 {
+		fmt.Println("PinMessage: Error: seconds must be >= 0")
+		return_.Error = proto.String("PinMessage: seconds must be >= 0")
+		return ProtoReturnV3(&return_)
+	}
+	pinType := waE2E.PinInChatMessage_PIN_FOR_ALL
+	durationSecs := uint32(0)
+	if seconds == 1 {
+		pinType = waE2E.PinInChatMessage_UNPIN_FOR_ALL
+	} else if seconds > 1 {
+		durationSecs = uint32(seconds)
+	}
 	messageKey := client.BuildMessageKey(chat, sender, messageId)
 	messageKey.Participant = proto.String(sender.ToNonAD().String())
 	pinInChatMessage := &waE2E.PinInChatMessage{
 		Key:               messageKey,
-		Type:              waE2E.PinInChatMessage_PIN_FOR_ALL.Enum(),
+		Type:              pinType.Enum(),
 		SenderTimestampMS: proto.Int64(time.Now().UnixMilli()),
 	}
 	message := waE2E.Message{
 		MessageContextInfo: &waE2E.MessageContextInfo{
 			MessageAddOnExpiryType:     waE2E.MessageContextInfo_STATIC.Enum(),
-			MessageAddOnDurationInSecs: proto.Uint32(uint32(seconds)),
+			MessageAddOnDurationInSecs: proto.Uint32(durationSecs),
 		},
 		PinInChatMessage: pinInChatMessage,
 	}
