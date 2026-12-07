@@ -3804,9 +3804,21 @@ class NewClient:
                 self.device_props.platformType if self.device_props else None
             )
 
+        display_name = "%s (%s)" % (client_type.name, client_name.name)
+        if client_type is ClientType.ANDROID:
+            # Published Baileys sends "Android (<os>)" as the companion
+            # platform display for Browsers.android(); other display
+            # strings are rejected at the pair-code IQ.
+            os_version = (
+                self.device_props.os
+                if self.device_props and self.device_props.os
+                else "14"
+            )
+            display_name = f"Android ({os_version})"
+
         pl = neonize_proto.PairPhoneParams(
             phone=phone,
-            clientDisplayName="%s (%s)" % (client_type.name, client_name.name),
+            clientDisplayName=display_name,
             clientType=client_type.value,
             showPushNotification=show_push_notification,
         )
@@ -4055,9 +4067,21 @@ class NewClient:
                 self.device_props.platformType if self.device_props else None
             )
 
+        display_name = "%s (%s)" % (client_type.name, client_name.name)
+        if client_type is ClientType.ANDROID:
+            # Published Baileys sends "Android (<os>)" as the companion
+            # platform display for Browsers.android(); other display
+            # strings are rejected at the pair-code IQ.
+            os_version = (
+                self.device_props.os
+                if self.device_props and self.device_props.os
+                else "14"
+            )
+            display_name = f"Android ({os_version})"
+
         pl = neonize_proto.PairPhoneParams(
             phone=phone,
-            clientDisplayName="%s (%s)" % (client_type.name, client_name.name),
+            clientDisplayName=display_name,
             clientType=client_type.value,
             showPushNotification=show_push_notification,
         )

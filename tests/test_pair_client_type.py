@@ -72,7 +72,7 @@ def test_pair_phone_android_props_selects_android_client():
     assert code == "123456"
     params = _params(client._NewClient__client.payloads[-1])
     assert params.clientType == ClientType.ANDROID.value
-    assert params.clientDisplayName.startswith("Android")
+    assert params.clientDisplayName == "Android (13)"
 
 
 def test_pair_phone_explicit_android_client_type():
@@ -80,6 +80,7 @@ def test_pair_phone_explicit_android_client_type():
     client.PairPhone("1234567890", True, client_type=ClientType.ANDROID)
     params = _params(client._NewClient__client.payloads[-1])
     assert params.clientType == ClientType.ANDROID.value
+    assert params.clientDisplayName == "Android (14)"
 
 
 def test_pair_phone_firefox_props_selects_firefox_client():
@@ -100,7 +101,7 @@ def test_prepare_pair_phone_payload_android_props():
     client = _sync_client(_ANDROID_PROPS)
     params = _params(client.prepare_pair_phone_payload("1234567890", True))
     assert params.clientType == ClientType.ANDROID.value
-    assert params.clientDisplayName.startswith("Android")
+    assert params.clientDisplayName == "Android (13)"
 
 
 def test_async_pair_phone_android_props_selects_android_client():

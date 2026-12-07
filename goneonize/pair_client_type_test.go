@@ -10,11 +10,11 @@ import (
 )
 
 func TestPairClientTypeFromIntAndroid(t *testing.T) {
-	// Android pair-code registrations use the Android pair client.
-	// (Baileys PR #2393 proposed Chrome, but was closed unmerged and the
-	// payload still fails the info query with 400; reverted.)
-	if got := pairClientTypeFromInt(10); got != whatsmeow.PairClientAndroid {
-		t.Fatalf("pairClientTypeFromInt(10) = %q, want %q", got, whatsmeow.PairClientAndroid)
+	// Android pair-code registrations use OTHER_WEB_CLIENT (9), matching
+	// published Baileys Browsers.android(); Chrome (PR #2393, unmerged)
+	// and Android (e) are both rejected with 400 at the pair-code IQ.
+	if got := pairClientTypeFromInt(10); got != whatsmeow.PairClientOtherWebClient {
+		t.Fatalf("pairClientTypeFromInt(10) = %q, want %q", got, whatsmeow.PairClientOtherWebClient)
 	}
 }
 

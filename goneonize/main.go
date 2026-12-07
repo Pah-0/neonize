@@ -122,11 +122,13 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 	case 9:
 		return whatsmeow.PairClientOtherWebClient
 	case 10:
-		// Android registration uses the Android pair client. (Baileys
-		// PR #2393 proposed Chrome here, but it was closed unmerged and
-		// the MACOS/Chrome payload still fails the info query with 400;
-		// reverted to the published-Baileys approach.)
-		return whatsmeow.PairClientAndroid
+		// Android registrations use OTHER_WEB_CLIENT (9), matching
+		// published Baileys: Browsers.android() is not in its
+		// browser->companion map, so it falls back to OTHER_WEB_CLIENT.
+		// Both PR #2393's Chrome (1) and whatsmeow's Android (e) are
+		// rejected with 400 at the link_code_companion_reg IQ; "9" is
+		// accepted and a code is issued.
+		return whatsmeow.PairClientOtherWebClient
 	default:
 		return whatsmeow.PairClientUnknown
 	}
