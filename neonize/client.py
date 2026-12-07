@@ -3809,11 +3809,7 @@ class NewClient:
             # Published Baileys sends "Android (<os>)" as the companion
             # platform display for Browsers.android(); other display
             # strings are rejected at the pair-code IQ.
-            os_version = (
-                self.device_props.os
-                if self.device_props and self.device_props.os
-                else "14"
-            )
+            os_version = self.device_props.os if self.device_props and self.device_props.os else "14"
             display_name = f"Android ({os_version})"
 
         pl = neonize_proto.PairPhoneParams(
@@ -4072,11 +4068,7 @@ class NewClient:
             # Published Baileys sends "Android (<os>)" as the companion
             # platform display for Browsers.android(); other display
             # strings are rejected at the pair-code IQ.
-            os_version = (
-                self.device_props.os
-                if self.device_props and self.device_props.os
-                else "14"
-            )
+            os_version = self.device_props.os if self.device_props and self.device_props.os else "14"
             display_name = f"Android ({os_version})"
 
         pl = neonize_proto.PairPhoneParams(
