@@ -122,55 +122,49 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 	case 9:
 		return whatsmeow.PairClientOtherWebClient
 	case 10:
-		// Android registrations use OTHER_WEB_CLIENT (9), matching
-		// published Baileys: Browsers.android() is not in its
-		// browser->companion map, so it falls back to OTHER_WEB_CLIENT.
-		// Both PR #2393's Chrome (1) and whatsmeow's Android (e) are
-		// rejected with 400 at the link_code_companion_reg IQ; "9" is
-		// accepted and a code is issued.
-		return whatsmeow.PairClientOtherWebClient
+		// Android registrations use Chrome (1), matching Baileys v6:
+		// getPlatformId('Android') missed the DeviceProps enum lookup
+		// (ANDROID_PHONE) and fell back to Chrome. Baileys v7 changed
+		// this to OTHER_WEB_CLIENT (9) alongside its UA/DeviceProps
+		// changes, and Android pairing broke there (codes issued but
+		// the phone refuses the link).
+		return whatsmeow.PairClientChrome
 	default:
 		return whatsmeow.PairClientUnknown
 	}
 }
 
-// applyAndroidDeviceProps aligns the login payload with Baileys' published
+// applyAndroidDeviceProps aligns the login payload with Baileys v6's
 // Android companion registration when the merged device props describe an
 // Android phone. WhatsApp only fans out view-once messages to phone-class
-// companions, and an ANDROID_PHONE registration carrying whatsmeow's
-// default WEB user agent (with webInfo) gets rejected on the login info
-// query. (Baileys PR #2393's MACOS+webInfo variant was closed unmerged and
-// still fails with 400 here; reverted.) The whatsmeow package-level
+// companions. The v6 registration was minimal: WEB user agent with
+// webInfo, and DeviceProps carrying only os/platformType/requireFullSync
+// (no version, no history-sync config). Baileys v7 changed all of these
+// (ANDROID UA, version 10.15.7, full history-sync config, platform id 9)
+// and Android pairing broke there — codes are issued but the phone
+// refuses the link — so v7 parity (and PR #2393's MACOS/Chrome variant,
+// closed unmerged) are not chased here. The whatsmeow package-level
 // payloads are cloned per connection, so adjusting them here is enough.
 func applyAndroidDeviceProps() {
 	if store.DeviceProps.GetPlatformType() != waCompanionReg.DeviceProps_ANDROID_PHONE {
 		return
 	}
-	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_ANDROID.Enum()
-	store.BaseClientPayload.WebInfo = nil
+	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_WEB.Enum()
+	store.BaseClientPayload.WebInfo = &waWa6.ClientPayload_WebInfo{
+		WebSubPlatform: waWa6.ClientPayload_WebInfo_WEB_BROWSER.Enum(),
+	}
 	store.BaseClientPayload.UserAgent.OsVersion = proto.String("0.1")
 	store.BaseClientPayload.UserAgent.OsBuildNumber = proto.String("0.1")
-	// Baileys omits manufacturer and fetches the latest WA version; the
-	// whatsmeow defaults (empty manufacturer, older built-in version) are
-	// rejected by the info query for ANDROID_PHONE registrations (400).
+	// Baileys omits manufacturer and fetches the latest WA version at
+	// runtime; the whatsmeow defaults (empty manufacturer present,
+	// older built-in version) differ from every Baileys registration.
 	store.BaseClientPayload.UserAgent.Manufacturer = nil
 	store.SetWAVersion(store.WAVersionContainer{2, 3000, 1057620564})
-	store.DeviceProps.Version = &waCompanionReg.DeviceProps_AppVersion{
-		Primary:   proto.Uint32(10),
-		Secondary: proto.Uint32(15),
-		Tertiary:  proto.Uint32(7),
-	}
-	// Baileys registers with requireFullSync=true and its history-sync
-	// config carries no manus/hatch flags; the whatsmeow defaults
-	// (false/true/true) are rejected for ANDROID_PHONE registrations.
-	store.DeviceProps.RequireFullSync = proto.Bool(true)
-	if hsc := store.DeviceProps.HistorySyncConfig; hsc != nil {
-		hsc.SupportCallLogHistory = proto.Bool(false)
-		hsc.SupportGroupHistory = proto.Bool(false)
-		hsc.ThumbnailSyncDaysLimit = nil
-		hsc.SupportManusHistory = nil
-		hsc.SupportHatchHistory = nil
-	}
+	// Minimal v6-style DeviceProps: no version, no history-sync config,
+	// requireFullSync false (whatsmeow's defaults send all of these).
+	store.DeviceProps.Version = nil
+	store.DeviceProps.HistorySyncConfig = nil
+	store.DeviceProps.RequireFullSync = proto.Bool(false)
 }
 
 // unwrapMessage follows view-once and ephemeral wrappers to the message inside.
@@ -857,6 +851,11 @@ func Neonize(db *C.char, id *C.char, JIDByte *C.uchar, JIDSize C.int, newDevice 
 	applyAndroidDeviceProps()
 	clientLog := utils.NewLogger("Client", C.GoString(logLevel), utils.Callback(logCb))
 	client := whatsmeow.NewClient(deviceStore, clientLog)
+	if store.DeviceProps.GetPlatformType() == waCompanionReg.DeviceProps_ANDROID_PHONE {
+		// Match the v6 Baileys QR platform suffix (Chrome fallback, "1")
+		// instead of whatsmeow's default Android suffix ("e").
+		client.QRClientType = whatsmeow.PairClientChrome
+	}
 	clients[uuid] = client
 	installCalls(uuid, client, func(eventType int, message proto.Message) {
 		if _, ok := subscribers[eventType]; !ok {

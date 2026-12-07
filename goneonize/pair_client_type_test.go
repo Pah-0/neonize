@@ -10,11 +10,11 @@ import (
 )
 
 func TestPairClientTypeFromIntAndroid(t *testing.T) {
-	// Android pair-code registrations use OTHER_WEB_CLIENT (9), matching
-	// published Baileys Browsers.android(); Chrome (PR #2393, unmerged)
-	// and Android (e) are both rejected with 400 at the pair-code IQ.
-	if got := pairClientTypeFromInt(10); got != whatsmeow.PairClientOtherWebClient {
-		t.Fatalf("pairClientTypeFromInt(10) = %q, want %q", got, whatsmeow.PairClientOtherWebClient)
+	// Android pair-code registrations use Chrome (1), matching Baileys
+	// v6's getPlatformId fallback for Browsers.android(). Baileys v7
+	// switched to OTHER_WEB_CLIENT (9) and Android pairing broke there.
+	if got := pairClientTypeFromInt(10); got != whatsmeow.PairClientChrome {
+		t.Fatalf("pairClientTypeFromInt(10) = %q, want %q", got, whatsmeow.PairClientChrome)
 	}
 }
 
@@ -32,7 +32,9 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 	origRequireFullSync := store.DeviceProps.RequireFullSync
 	origManusHistory := store.DeviceProps.HistorySyncConfig.SupportManusHistory
 	origHatchHistory := store.DeviceProps.HistorySyncConfig.SupportHatchHistory
+	origHistorySyncConfig := store.DeviceProps.HistorySyncConfig
 	defer func() {
+		store.DeviceProps.HistorySyncConfig = origHistorySyncConfig
 		store.DeviceProps.PlatformType = origPlatformType
 		store.BaseClientPayload.UserAgent.Platform = origUAPlatform
 		store.BaseClientPayload.WebInfo = origWebInfo
@@ -60,14 +62,22 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 
 	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_ANDROID_PHONE.Enum()
 	applyAndroidDeviceProps()
-	if got := store.BaseClientPayload.UserAgent.GetPlatform(); got != waWa6.ClientPayload_UserAgent_ANDROID {
-		t.Fatalf("user agent platform = %v, want ANDROID", got)
+	// v6-style registration: WEB user agent with webInfo present.
+	if got := store.BaseClientPayload.UserAgent.GetPlatform(); got != waWa6.ClientPayload_UserAgent_WEB {
+		t.Fatalf("user agent platform = %v, want WEB", got)
 	}
-	if store.BaseClientPayload.WebInfo != nil {
-		t.Fatalf("webInfo = %v, want nil for Android", store.BaseClientPayload.WebInfo)
+	if store.BaseClientPayload.WebInfo == nil {
+		t.Fatalf("webInfo = nil, want WEB_BROWSER for Android (v6-style)")
 	}
-	if v := store.DeviceProps.Version; v.GetPrimary() != 10 || v.GetSecondary() != 15 || v.GetTertiary() != 7 {
-		t.Fatalf("device props version = %v/%v/%v, want 10/15/7", v.GetPrimary(), v.GetSecondary(), v.GetTertiary())
+	if got := store.BaseClientPayload.WebInfo.GetWebSubPlatform(); got != waWa6.ClientPayload_WebInfo_WEB_BROWSER {
+		t.Fatalf("webInfo webSubPlatform = %v, want WEB_BROWSER", got)
+	}
+	// Minimal DeviceProps: no version, no history-sync config.
+	if store.DeviceProps.Version != nil {
+		t.Fatalf("device props version = %v, want nil (v6-style minimal props)", store.DeviceProps.Version)
+	}
+	if store.DeviceProps.HistorySyncConfig != nil {
+		t.Fatalf("historySyncConfig = %v, want nil (v6-style minimal props)", store.DeviceProps.HistorySyncConfig)
 	}
 	if store.BaseClientPayload.UserAgent.Manufacturer != nil {
 		t.Fatalf("user agent manufacturer = %q, want nil (omitted)", store.BaseClientPayload.UserAgent.GetManufacturer())
@@ -75,16 +85,8 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 	if got := store.BaseClientPayload.UserAgent.AppVersion.GetTertiary(); got != 1057620564 {
 		t.Fatalf("user agent appVersion tertiary = %d, want 1057620564", got)
 	}
-	if hsc := store.DeviceProps.HistorySyncConfig; hsc.GetSupportCallLogHistory() || hsc.GetSupportGroupHistory() || hsc.ThumbnailSyncDaysLimit != nil {
-		t.Fatalf("history sync flags = callLog:%v group:%v thumbnail:%v, want false/false/nil",
-			hsc.GetSupportCallLogHistory(), hsc.GetSupportGroupHistory(), hsc.ThumbnailSyncDaysLimit)
-	}
-	if !store.DeviceProps.GetRequireFullSync() {
-		t.Fatalf("requireFullSync = false, want true (Baileys parity)")
-	}
-	if hsc := store.DeviceProps.HistorySyncConfig; hsc.SupportManusHistory != nil || hsc.SupportHatchHistory != nil {
-		t.Fatalf("manus/hatch history flags = %v/%v, want nil (omitted)",
-			hsc.GetSupportManusHistory(), hsc.GetSupportHatchHistory())
+	if store.DeviceProps.GetRequireFullSync() {
+		t.Fatalf("requireFullSync = true, want false (v6-style)")
 	}
 }
 
