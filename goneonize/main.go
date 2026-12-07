@@ -163,10 +163,16 @@ func applyAndroidDeviceProps() {
 		Secondary: proto.Uint32(15),
 		Tertiary:  proto.Uint32(7),
 	}
+	// Baileys registers with requireFullSync=true and its history-sync
+	// config carries no manus/hatch flags; the whatsmeow defaults
+	// (false/true/true) are rejected for ANDROID_PHONE registrations.
+	store.DeviceProps.RequireFullSync = proto.Bool(true)
 	if hsc := store.DeviceProps.HistorySyncConfig; hsc != nil {
 		hsc.SupportCallLogHistory = proto.Bool(false)
 		hsc.SupportGroupHistory = proto.Bool(false)
 		hsc.ThumbnailSyncDaysLimit = nil
+		hsc.SupportManusHistory = nil
+		hsc.SupportHatchHistory = nil
 	}
 }
 

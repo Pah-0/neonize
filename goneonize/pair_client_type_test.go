@@ -29,6 +29,9 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 	origCallLog := store.DeviceProps.HistorySyncConfig.SupportCallLogHistory
 	origGroupHistory := store.DeviceProps.HistorySyncConfig.SupportGroupHistory
 	origThumbnailLimit := store.DeviceProps.HistorySyncConfig.ThumbnailSyncDaysLimit
+	origRequireFullSync := store.DeviceProps.RequireFullSync
+	origManusHistory := store.DeviceProps.HistorySyncConfig.SupportManusHistory
+	origHatchHistory := store.DeviceProps.HistorySyncConfig.SupportHatchHistory
 	defer func() {
 		store.DeviceProps.PlatformType = origPlatformType
 		store.BaseClientPayload.UserAgent.Platform = origUAPlatform
@@ -40,6 +43,9 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 		store.DeviceProps.HistorySyncConfig.SupportCallLogHistory = origCallLog
 		store.DeviceProps.HistorySyncConfig.SupportGroupHistory = origGroupHistory
 		store.DeviceProps.HistorySyncConfig.ThumbnailSyncDaysLimit = origThumbnailLimit
+		store.DeviceProps.RequireFullSync = origRequireFullSync
+		store.DeviceProps.HistorySyncConfig.SupportManusHistory = origManusHistory
+		store.DeviceProps.HistorySyncConfig.SupportHatchHistory = origHatchHistory
 	}()
 
 	// Non-Android props leave the payload untouched.
@@ -75,6 +81,13 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 	if hsc := store.DeviceProps.HistorySyncConfig; hsc.GetSupportCallLogHistory() || hsc.GetSupportGroupHistory() || hsc.ThumbnailSyncDaysLimit != nil {
 		t.Fatalf("history sync flags = callLog:%v group:%v thumbnail:%v, want false/false/nil",
 			hsc.GetSupportCallLogHistory(), hsc.GetSupportGroupHistory(), hsc.ThumbnailSyncDaysLimit)
+	}
+	if !store.DeviceProps.GetRequireFullSync() {
+		t.Fatalf("requireFullSync = false, want true (Baileys parity)")
+	}
+	if hsc := store.DeviceProps.HistorySyncConfig; hsc.SupportManusHistory != nil || hsc.SupportHatchHistory != nil {
+		t.Fatalf("manus/hatch history flags = %v/%v, want nil (omitted)",
+			hsc.GetSupportManusHistory(), hsc.GetSupportHatchHistory())
 	}
 }
 
