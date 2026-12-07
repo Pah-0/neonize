@@ -24,12 +24,22 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 	origWebInfo := store.BaseClientPayload.WebInfo
 	origVersion := store.DeviceProps.Version
 	origOsVersion := store.BaseClientPayload.UserAgent.OsVersion
+	origManufacturer := store.BaseClientPayload.UserAgent.Manufacturer
+	origAppVersion := store.BaseClientPayload.UserAgent.AppVersion
+	origCallLog := store.DeviceProps.HistorySyncConfig.SupportCallLogHistory
+	origGroupHistory := store.DeviceProps.HistorySyncConfig.SupportGroupHistory
+	origThumbnailLimit := store.DeviceProps.HistorySyncConfig.ThumbnailSyncDaysLimit
 	defer func() {
 		store.DeviceProps.PlatformType = origPlatformType
 		store.BaseClientPayload.UserAgent.Platform = origUAPlatform
 		store.BaseClientPayload.WebInfo = origWebInfo
 		store.DeviceProps.Version = origVersion
 		store.BaseClientPayload.UserAgent.OsVersion = origOsVersion
+		store.BaseClientPayload.UserAgent.Manufacturer = origManufacturer
+		store.BaseClientPayload.UserAgent.AppVersion = origAppVersion
+		store.DeviceProps.HistorySyncConfig.SupportCallLogHistory = origCallLog
+		store.DeviceProps.HistorySyncConfig.SupportGroupHistory = origGroupHistory
+		store.DeviceProps.HistorySyncConfig.ThumbnailSyncDaysLimit = origThumbnailLimit
 	}()
 
 	// Non-Android props leave the payload untouched.
@@ -55,6 +65,16 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 	}
 	if v := store.DeviceProps.Version; v.GetPrimary() != 10 || v.GetSecondary() != 15 || v.GetTertiary() != 7 {
 		t.Fatalf("device props version = %v/%v/%v, want 10/15/7", v.GetPrimary(), v.GetSecondary(), v.GetTertiary())
+	}
+	if store.BaseClientPayload.UserAgent.Manufacturer != nil {
+		t.Fatalf("user agent manufacturer = %q, want nil (omitted)", store.BaseClientPayload.UserAgent.GetManufacturer())
+	}
+	if got := store.BaseClientPayload.UserAgent.AppVersion.GetTertiary(); got != 1057620564 {
+		t.Fatalf("user agent appVersion tertiary = %d, want 1057620564", got)
+	}
+	if hsc := store.DeviceProps.HistorySyncConfig; hsc.GetSupportCallLogHistory() || hsc.GetSupportGroupHistory() || hsc.ThumbnailSyncDaysLimit != nil {
+		t.Fatalf("history sync flags = callLog:%v group:%v thumbnail:%v, want false/false/nil",
+			hsc.GetSupportCallLogHistory(), hsc.GetSupportGroupHistory(), hsc.ThumbnailSyncDaysLimit)
 	}
 }
 

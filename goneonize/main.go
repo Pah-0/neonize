@@ -153,10 +153,20 @@ func applyAndroidDeviceProps() {
 	}
 	store.BaseClientPayload.UserAgent.OsVersion = proto.String("0.1")
 	store.BaseClientPayload.UserAgent.OsBuildNumber = proto.String("0.1")
+	// Baileys omits manufacturer and fetches the latest WA version; the
+	// whatsmeow defaults (empty manufacturer, older built-in version) are
+	// rejected by the info query for ANDROID_PHONE registrations (400).
+	store.BaseClientPayload.UserAgent.Manufacturer = nil
+	store.SetWAVersion(store.WAVersionContainer{2, 3000, 1057620564})
 	store.DeviceProps.Version = &waCompanionReg.DeviceProps_AppVersion{
 		Primary:   proto.Uint32(10),
 		Secondary: proto.Uint32(15),
 		Tertiary:  proto.Uint32(7),
+	}
+	if hsc := store.DeviceProps.HistorySyncConfig; hsc != nil {
+		hsc.SupportCallLogHistory = proto.Bool(false)
+		hsc.SupportGroupHistory = proto.Bool(false)
+		hsc.ThumbnailSyncDaysLimit = nil
 	}
 }
 
