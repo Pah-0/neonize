@@ -136,27 +136,24 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 }
 
 // applyAndroidDeviceProps aligns the login payload with the Android
-// companion registration verified live against Baileys 7.1.1 patched
-// with PR #2559 (canonical pairing platform) plus a MACOS/webInfo login
-// user agent: WhatsApp only fans out view-once messages to phone-class
-// companions, and only this combo gets a device fully logged in as
-// Android — MACOS user agent with webInfo, DeviceProps version
-// 10.15.7, Baileys' history-sync config, requireFullSync=true, latest
-// WA appVersion, manufacturer omitted. (Baileys v7's ANDROID user
-// agent logs in with 401, its OTHER_WEB_CLIENT pair platform/display
-// "Android (14)" is rejected at companion_hello with 400, and PR
-// #2393's identical UA/DeviceProps payload failed in neonize only
-// because the pair-code display was not canonicalized.) The whatsmeow
+// companion registration verified live against Baileys 7.1.1 (stock
+// ANDROID login user agent, PR #2559 canonical pairing platform):
+// WhatsApp only fans out view-once messages to companions whose login
+// user agent platform is ANDROID. Devices presenting a MACOS/WEB user
+// agent (PR #2393's recommendation for neonize .9-.11/.15) register
+// and log in fine but receive only unavailable stubs for view-once
+// messages, verified live on both Baileys and neonize. The rest of the
+// payload matches Baileys' registration: DeviceProps version 10.15.7,
+// Baileys' history-sync config, requireFullSync=true, latest WA
+// appVersion, manufacturer omitted, no webInfo. The whatsmeow
 // package-level payloads are cloned per connection, so adjusting them
 // here is enough.
 func applyAndroidDeviceProps() {
 	if store.DeviceProps.GetPlatformType() != waCompanionReg.DeviceProps_ANDROID_PHONE {
 		return
 	}
-	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_MACOS.Enum()
-	store.BaseClientPayload.WebInfo = &waWa6.ClientPayload_WebInfo{
-		WebSubPlatform: waWa6.ClientPayload_WebInfo_WEB_BROWSER.Enum(),
-	}
+	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_ANDROID.Enum()
+	store.BaseClientPayload.WebInfo = nil
 	store.BaseClientPayload.UserAgent.OsVersion = proto.String("0.1")
 	store.BaseClientPayload.UserAgent.OsBuildNumber = proto.String("0.1")
 	// Baileys omits manufacturer and fetches the latest WA version at

@@ -62,16 +62,14 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 
 	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_ANDROID_PHONE.Enum()
 	applyAndroidDeviceProps()
-	// Verified-live combo (Baileys 7.1.1 + PR #2559 + MACOS login UA):
-	// MACOS user agent with webInfo present.
-	if got := store.BaseClientPayload.UserAgent.GetPlatform(); got != waWa6.ClientPayload_UserAgent_MACOS {
-		t.Fatalf("user agent platform = %v, want MACOS", got)
+	// Verified-live combo (stock Baileys 7.1.1 ANDROID login UA + PR
+	// #2559): ANDROID user agent, no webInfo. MACOS/WEB user agents get
+	// only unavailable stubs for view-once messages.
+	if got := store.BaseClientPayload.UserAgent.GetPlatform(); got != waWa6.ClientPayload_UserAgent_ANDROID {
+		t.Fatalf("user agent platform = %v, want ANDROID", got)
 	}
-	if store.BaseClientPayload.WebInfo == nil {
-		t.Fatalf("webInfo = nil, want WEB_BROWSER for Android")
-	}
-	if got := store.BaseClientPayload.WebInfo.GetWebSubPlatform(); got != waWa6.ClientPayload_WebInfo_WEB_BROWSER {
-		t.Fatalf("webInfo webSubPlatform = %v, want WEB_BROWSER", got)
+	if store.BaseClientPayload.WebInfo != nil {
+		t.Fatalf("webInfo = %v, want nil for Android", store.BaseClientPayload.WebInfo)
 	}
 	if v := store.DeviceProps.Version; v.GetPrimary() != 10 || v.GetSecondary() != 15 || v.GetTertiary() != 7 {
 		t.Fatalf("device props version = %v/%v/%v, want 10/15/7", v.GetPrimary(), v.GetSecondary(), v.GetTertiary())
