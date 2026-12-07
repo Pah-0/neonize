@@ -122,25 +122,35 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 	case 9:
 		return whatsmeow.PairClientOtherWebClient
 	case 10:
-		return whatsmeow.PairClientAndroid
+		// Android registration (pair-code flow): the pair-code stanza's
+		// companion_platform_id must be Chrome — ANDROID_PHONE (16) is a
+		// primary-device type and the server silently times it out
+		// (Baileys PR #2393). The Android identity is carried by
+		// DeviceProps.PlatformType in the registration node instead.
+		return whatsmeow.PairClientChrome
 	default:
 		return whatsmeow.PairClientUnknown
 	}
 }
 
 // applyAndroidDeviceProps aligns the login payload with Baileys' Android
-// companion registration when the merged device props describe an Android
-// phone. WhatsApp only fans out view-once messages to phone-class
-// companions, and an ANDROID_PHONE registration carrying whatsmeow's
-// default WEB user agent (with webInfo) gets rate-limited (429) on the
-// login info query. The whatsmeow package-level payloads are cloned per
-// connection, so adjusting them here is enough.
+// companion registration (PR #2393) when the merged device props describe
+// an Android phone. WhatsApp only fans out view-once messages to
+// phone-class companions, whose identity is carried solely by
+// DeviceProps.PlatformType=ANDROID_PHONE in the registration node: the
+// connection itself still speaks the web protocol, so the UserAgent must
+// stay web-compatible — MACOS platform with webInfo present. An ANDROID
+// user agent breaks pair-code registration, and WEB gets 405s. The
+// whatsmeow package-level payloads are cloned per connection, so adjusting
+// them here is enough.
 func applyAndroidDeviceProps() {
 	if store.DeviceProps.GetPlatformType() != waCompanionReg.DeviceProps_ANDROID_PHONE {
 		return
 	}
-	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_ANDROID.Enum()
-	store.BaseClientPayload.WebInfo = nil
+	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_MACOS.Enum()
+	store.BaseClientPayload.WebInfo = &waWa6.ClientPayload_WebInfo{
+		WebSubPlatform: waWa6.ClientPayload_WebInfo_WEB_BROWSER.Enum(),
+	}
 	store.BaseClientPayload.UserAgent.OsVersion = proto.String("0.1")
 	store.BaseClientPayload.UserAgent.OsBuildNumber = proto.String("0.1")
 	store.DeviceProps.Version = &waCompanionReg.DeviceProps_AppVersion{
