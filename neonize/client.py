@@ -3806,11 +3806,13 @@ class NewClient:
 
         display_name = "%s (%s)" % (client_type.name, client_name.name)
         if client_type is ClientType.ANDROID:
-            # Published Baileys sends "Android (<os>)" as the companion
-            # platform display for Browsers.android(); other display
-            # strings are rejected at the pair-code IQ.
-            os_version = self.device_props.os if self.device_props and self.device_props.os else "14"
-            display_name = f"Android ({os_version})"
+            # WhatsApp validates companion_platform_display strictly
+            # (Baileys #2560): only canonical Browser (OS) pairs are
+            # accepted at companion_hello, everything else gets 400.
+            # PR #2559 canonicalizes Android registrations to
+            # "Chrome (Mac OS)", which the server accepts while the
+            # registration DeviceProps still identify an Android phone.
+            display_name = "Chrome (Mac OS)"
 
         pl = neonize_proto.PairPhoneParams(
             phone=phone,
@@ -4065,11 +4067,13 @@ class NewClient:
 
         display_name = "%s (%s)" % (client_type.name, client_name.name)
         if client_type is ClientType.ANDROID:
-            # Published Baileys sends "Android (<os>)" as the companion
-            # platform display for Browsers.android(); other display
-            # strings are rejected at the pair-code IQ.
-            os_version = self.device_props.os if self.device_props and self.device_props.os else "14"
-            display_name = f"Android ({os_version})"
+            # WhatsApp validates companion_platform_display strictly
+            # (Baileys #2560): only canonical Browser (OS) pairs are
+            # accepted at companion_hello, everything else gets 400.
+            # PR #2559 canonicalizes Android registrations to
+            # "Chrome (Mac OS)", which the server accepts while the
+            # registration DeviceProps still identify an Android phone.
+            display_name = "Chrome (Mac OS)"
 
         pl = neonize_proto.PairPhoneParams(
             phone=phone,

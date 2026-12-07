@@ -122,34 +122,38 @@ func pairClientTypeFromInt(clientType int32) whatsmeow.PairClientType {
 	case 9:
 		return whatsmeow.PairClientOtherWebClient
 	case 10:
-		// Android registrations use Chrome (1), matching Baileys v6:
-		// getPlatformId('Android') missed the DeviceProps enum lookup
-		// (ANDROID_PHONE) and fell back to Chrome. Baileys v7 changed
-		// this to OTHER_WEB_CLIENT (9) alongside its UA/DeviceProps
-		// changes, and Android pairing broke there (codes issued but
-		// the phone refuses the link).
+		// Android pair-code registrations use Chrome (1). Verified live
+		// with Baileys 7.1.1 + PR #2559's canonical pairing platform:
+		// the server accepts companion_hello with platform id 1 and
+		// display "Chrome (Mac OS)" for an Android registration, the
+		// phone accepts the code, and pair-success registers an
+		// Android device. OTHER_WEB_CLIENT (9, Baileys v7 default) and
+		// Android (e) are rejected.
 		return whatsmeow.PairClientChrome
 	default:
 		return whatsmeow.PairClientUnknown
 	}
 }
 
-// applyAndroidDeviceProps aligns the login payload with Baileys v6's
-// Android companion registration when the merged device props describe an
-// Android phone. WhatsApp only fans out view-once messages to phone-class
-// companions. The v6 registration was minimal: WEB user agent with
-// webInfo, and DeviceProps carrying only os/platformType/requireFullSync
-// (no version, no history-sync config). Baileys v7 changed all of these
-// (ANDROID UA, version 10.15.7, full history-sync config, platform id 9)
-// and Android pairing broke there — codes are issued but the phone
-// refuses the link — so v7 parity (and PR #2393's MACOS/Chrome variant,
-// closed unmerged) are not chased here. The whatsmeow package-level
-// payloads are cloned per connection, so adjusting them here is enough.
+// applyAndroidDeviceProps aligns the login payload with the Android
+// companion registration verified live against Baileys 7.1.1 patched
+// with PR #2559 (canonical pairing platform) plus a MACOS/webInfo login
+// user agent: WhatsApp only fans out view-once messages to phone-class
+// companions, and only this combo gets a device fully logged in as
+// Android — MACOS user agent with webInfo, DeviceProps version
+// 10.15.7, Baileys' history-sync config, requireFullSync=true, latest
+// WA appVersion, manufacturer omitted. (Baileys v7's ANDROID user
+// agent logs in with 401, its OTHER_WEB_CLIENT pair platform/display
+// "Android (14)" is rejected at companion_hello with 400, and PR
+// #2393's identical UA/DeviceProps payload failed in neonize only
+// because the pair-code display was not canonicalized.) The whatsmeow
+// package-level payloads are cloned per connection, so adjusting them
+// here is enough.
 func applyAndroidDeviceProps() {
 	if store.DeviceProps.GetPlatformType() != waCompanionReg.DeviceProps_ANDROID_PHONE {
 		return
 	}
-	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_WEB.Enum()
+	store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_MACOS.Enum()
 	store.BaseClientPayload.WebInfo = &waWa6.ClientPayload_WebInfo{
 		WebSubPlatform: waWa6.ClientPayload_WebInfo_WEB_BROWSER.Enum(),
 	}
@@ -160,11 +164,37 @@ func applyAndroidDeviceProps() {
 	// older built-in version) differ from every Baileys registration.
 	store.BaseClientPayload.UserAgent.Manufacturer = nil
 	store.SetWAVersion(store.WAVersionContainer{2, 3000, 1057620564})
-	// Minimal v6-style DeviceProps: no version, no history-sync config,
-	// requireFullSync false (whatsmeow's defaults send all of these).
-	store.DeviceProps.Version = nil
-	store.DeviceProps.HistorySyncConfig = nil
-	store.DeviceProps.RequireFullSync = proto.Bool(false)
+	store.DeviceProps.Version = &waCompanionReg.DeviceProps_AppVersion{
+		Primary:   proto.Uint32(10),
+		Secondary: proto.Uint32(15),
+		Tertiary:  proto.Uint32(7),
+	}
+	// Baileys' history-sync config (call/group history off, no thumbnail
+	// limit, no manus/hatch flags) and requireFullSync=true, as captured
+	// from its registration node.
+	store.DeviceProps.RequireFullSync = proto.Bool(true)
+	hsc := store.DeviceProps.HistorySyncConfig
+	if hsc == nil {
+		hsc = &waCompanionReg.DeviceProps_HistorySyncConfig{
+			StorageQuotaMb:                           proto.Uint32(10240),
+			InlineInitialPayloadInE2EeMsg:            proto.Bool(true),
+			SupportBotUserAgentChatHistory:           proto.Bool(true),
+			SupportCagReactionsAndPolls:              proto.Bool(true),
+			SupportBizHostedMsg:                      proto.Bool(true),
+			SupportRecentSyncChunkMessageCountTuning: proto.Bool(true),
+			SupportHostedGroupMsg:                    proto.Bool(true),
+			SupportFbidBotChatHistory:                proto.Bool(true),
+			SupportMessageAssociation:                proto.Bool(true),
+			SupportManusHistory:                      proto.Bool(true),
+			SupportHatchHistory:                      proto.Bool(true),
+		}
+		store.DeviceProps.HistorySyncConfig = hsc
+	}
+	hsc.SupportCallLogHistory = proto.Bool(false)
+	hsc.SupportGroupHistory = proto.Bool(false)
+	hsc.ThumbnailSyncDaysLimit = nil
+	hsc.SupportManusHistory = nil
+	hsc.SupportHatchHistory = nil
 }
 
 // unwrapMessage follows view-once and ephemeral wrappers to the message inside.
