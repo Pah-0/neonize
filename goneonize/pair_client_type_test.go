@@ -10,11 +10,11 @@ import (
 )
 
 func TestPairClientTypeFromIntAndroid(t *testing.T) {
-	// Android pair-code registrations must send companion_platform_id=Chrome;
-	// ANDROID_PHONE is a primary-device type and times out (Baileys PR #2393).
-	// The Android identity comes from DeviceProps in the registration node.
-	if got := pairClientTypeFromInt(10); got != whatsmeow.PairClientChrome {
-		t.Fatalf("pairClientTypeFromInt(10) = %q, want %q", got, whatsmeow.PairClientChrome)
+	// Android pair-code registrations use the Android pair client.
+	// (Baileys PR #2393 proposed Chrome, but was closed unmerged and the
+	// payload still fails the info query with 400; reverted.)
+	if got := pairClientTypeFromInt(10); got != whatsmeow.PairClientAndroid {
+		t.Fatalf("pairClientTypeFromInt(10) = %q, want %q", got, whatsmeow.PairClientAndroid)
 	}
 }
 
@@ -60,14 +60,11 @@ func TestApplyAndroidDeviceProps(t *testing.T) {
 
 	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_ANDROID_PHONE.Enum()
 	applyAndroidDeviceProps()
-	if got := store.BaseClientPayload.UserAgent.GetPlatform(); got != waWa6.ClientPayload_UserAgent_MACOS {
-		t.Fatalf("user agent platform = %v, want MACOS", got)
+	if got := store.BaseClientPayload.UserAgent.GetPlatform(); got != waWa6.ClientPayload_UserAgent_ANDROID {
+		t.Fatalf("user agent platform = %v, want ANDROID", got)
 	}
-	if store.BaseClientPayload.WebInfo == nil {
-		t.Fatalf("webInfo = nil, want WEB_BROWSER for Android (web protocol)")
-	}
-	if got := store.BaseClientPayload.WebInfo.GetWebSubPlatform(); got != waWa6.ClientPayload_WebInfo_WEB_BROWSER {
-		t.Fatalf("webInfo webSubPlatform = %v, want WEB_BROWSER", got)
+	if store.BaseClientPayload.WebInfo != nil {
+		t.Fatalf("webInfo = %v, want nil for Android", store.BaseClientPayload.WebInfo)
 	}
 	if v := store.DeviceProps.Version; v.GetPrimary() != 10 || v.GetSecondary() != 15 || v.GetTertiary() != 7 {
 		t.Fatalf("device props version = %v/%v/%v, want 10/15/7", v.GetPrimary(), v.GetSecondary(), v.GetTertiary())
