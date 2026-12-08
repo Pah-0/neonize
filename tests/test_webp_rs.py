@@ -10,6 +10,7 @@ from neonize.download import (
     webp_rs_asset_name,
     webp_rs_path,
 )
+from neonize.utils import sticker as sticker_mod
 from neonize.utils.ffmpeg import (
     _webp_rs_encode_with,
     _webp_rs_probe_with,
@@ -17,6 +18,12 @@ from neonize.utils.ffmpeg import (
     _webp_rs_wanted,
 )
 from neonize.utils.platform import arch_normalizer
+from neonize.utils.sticker import (
+    FINAL_STICKER_LIMIT,
+    MAX_STICKER_SIZE,
+    WWEBP_RS_STICKER_BUDGET,
+    _max_sticker_size,
+)
 
 
 def test_arch_normalizer():
@@ -77,6 +84,24 @@ def _fake_binary(tmp_path, body):
     exe.write_text("#!/bin/sh\n" + body)
     exe.chmod(0o755)
     return exe
+
+
+def test_wwebp_rs_sticker_budget(monkeypatch):
+    # M2-NOTES budget layers: final limit 950,000 minus the ~398 B
+    # lossless EXIF record. The runtime helper re-checks after a
+    # first-use download, so it rises above the import-time tiers.
+    assert FINAL_STICKER_LIMIT == 950_000
+    assert WWEBP_RS_STICKER_BUDGET == 949_602
+    assert MAX_STICKER_SIZE in (949_602, 512_000)
+    # wwebp-rs set-exif is the only lossless EXIF writer now.
+    assert not hasattr(sticker_mod, "WEBPMUX_IS_AVAILABLE")
+    assert not hasattr(sticker_mod, "webpmux_is_installed")
+
+    monkeypatch.setattr(sticker_mod, "_ensure_webp_rs", lambda: "/fake/wwebp-rs")
+    assert _max_sticker_size() == 949_602
+
+    monkeypatch.setattr(sticker_mod, "_ensure_webp_rs", lambda: None)
+    assert _max_sticker_size() == 512_000
 
 
 @pytest.mark.skipif(os.name == "nt", reason="fake binary is a shell script")

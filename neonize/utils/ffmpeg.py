@@ -201,9 +201,9 @@ def _webp_rs_probe(filepath: str) -> float | None:
 def _webp_rs_set_exif(binary: str, data: bytes, exif: bytes) -> bytes | None:
     """Embed raw EXIF ``exif`` into WebP ``data`` via `wwebp-rs set-exif`.
 
-    Lossless chunk rewrite (no re-encode), replacing the webpmux
-    subprocess where the binary is available. None on any failure;
-    callers fall back to webpmux/PIL.
+    Lossless chunk rewrite (no re-encode); this replaces the old
+    webpmux subprocess as the sticker EXIF writer. None on any
+    failure; callers fall back to the client-side PIL EXIF save.
     """
     paths: list[str] = []
     try:
