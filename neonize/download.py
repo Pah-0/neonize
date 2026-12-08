@@ -1,13 +1,19 @@
 import os
+import platform
+import shutil
 from pathlib import Path
 
 import requests
 from tqdm import tqdm
 
-from .utils.platform import generated_name
+from .utils.platform import arch_normalizer, generated_name
 
 __GONEONIZE_VERSION__ = "0.3.13.10"
 __GIT_RELEASE_URL__ = "https://github.com/Pah-0/neonize"
+# webp-rs (parallel sticker encoder) ships as a release asset of this
+# repo under its own tag, next to the goneonize library assets.
+__WEBPRS_VERSION__ = "0.1.0"
+__WEBPRS_RELEASE_URL__ = "https://github.com/Pah-0/wwebp-rs"
 
 
 class UnsupportedPlatform(Exception):
@@ -66,6 +72,106 @@ def download() -> Path:
             str(part),
         )
         os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+    return dest
+
+
+# wwebp-rs release assets use {386, arm, amd64, arm64, riscv64}; the
+# shared arch_normalizer only maps aarch64/x86_64, so map the machine
+# strings 32-bit platforms report onto the asset names here.
+_WEBP_RS_ARCH = {
+    "i386": "386",
+    "i486": "386",
+    "i586": "386",
+    "i686": "386",
+    "x86": "386",
+    "arm": "arm",
+    "armv6l": "arm",
+    "armv7l": "arm",
+    "armv8l": "arm",
+    "armhf": "arm",
+}
+
+
+def _webp_rs_os_arch() -> tuple[str, str, str]:
+    os_name = platform.system().lower()
+    if os_name == "linux" and "android" in os.popen("uname -a").read().lower():
+        os_name = "android"
+    machine = platform.machine().lower()
+    arch = _WEBP_RS_ARCH.get(machine) or arch_normalizer(machine)
+    ext = ".exe" if os_name == "windows" else ""
+    return os_name, arch, ext
+
+
+def webp_rs_asset_name() -> str:
+    """Release asset name, e.g. ``wwebp-rs-linux-amd64``."""
+    os_name, arch, ext = _webp_rs_os_arch()
+    return f"wwebp-rs-{os_name}-{arch}{ext}"
+
+
+def webp_rs_path(versioned: bool = True) -> Path:
+    """Where the webp-rs binary lives (mirrors :func:`library_path`)."""
+    os_name, arch, ext = _webp_rs_os_arch()
+    if not versioned:
+        return Path(__file__).parent / webp_rs_asset_name()
+    return Path(__file__).parent / f"wwebp-rs-{__WEBPRS_VERSION__}-{os_name}-{arch}{ext}"
+
+
+def find_webp_rs() -> Path | None:
+    """Locate an existing webp-rs binary without downloading.
+
+    Order: ``NEONIZE_WWEBP_RS_PATH`` env override (legacy ``NEONIZE_WEBP_RS_PATH`` also accepted),
+    the versioned download cache, a bundled unversioned binary next
+    to this package, then ``wwebp-rs`` on PATH.
+    """
+    candidates: list[Path] = []
+    for var in ("NEONIZE_WWEBP_RS_PATH", "WWEBP_RS_PATH", "NEONIZE_WEBP_RS_PATH", "WEBP_RS_PATH"):
+        if os.environ.get(var):
+            candidates.append(Path(os.environ[var]))
+    candidates += [webp_rs_path(), webp_rs_path(versioned=False)]
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    on_path = shutil.which("wwebp-rs") or shutil.which("webp-rs")
+    return Path(on_path) if on_path else None
+
+
+_wwebp_rs_cache: Path | None = None
+_wwebp_rs_tried = False
+
+
+def ensure_webp_rs() -> Path | None:
+    """Find webp-rs, downloading it once if necessary.
+
+    Returns None when unavailable (e.g. no release asset for this
+    platform yet) -- callers fall back to the ffmpeg path.
+    """
+    global _wwebp_rs_cache, _wwebp_rs_tried
+    if _wwebp_rs_tried:
+        return _wwebp_rs_cache
+    _wwebp_rs_tried = True
+    _wwebp_rs_cache = find_webp_rs()
+    if _wwebp_rs_cache is None:
+        try:
+            _wwebp_rs_cache = download_webp_rs()
+        except Exception:
+            _wwebp_rs_cache = None
+    return _wwebp_rs_cache
+
+
+def download_webp_rs() -> Path:
+    """Download the webp-rs release asset and return its path."""
+    dest = webp_rs_path()
+    part = dest.with_name(dest.name + ".part")
+    try:
+        __download(
+            f"{__WEBPRS_RELEASE_URL__}/releases/download/"
+            f"wwebp-rs-v{__WEBPRS_VERSION__}/{webp_rs_asset_name()}",
+            str(part),
+        )
+        os.replace(part, dest)
+        os.chmod(dest, 0o755)
     finally:
         part.unlink(missing_ok=True)
     return dest

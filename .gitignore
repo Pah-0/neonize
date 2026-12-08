@@ -172,3 +172,7 @@ cython_debug/
 # goneonize library version markers and partial downloads
 neonize/*.version
 neonize/*.part
+
+# Downloaded wwebp-rs encoder binaries (see neonize/download.py)
+neonize/wwebp-rs-*
+neonize/webp-rs-*

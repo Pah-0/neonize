@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import Enum
 
@@ -58,6 +59,194 @@ def check_ffmpeg_available() -> bool:
         )
         return False
     return True
+
+
+# -- webp-rs (parallel sticker encoder) -------------------------------------
+#
+# When a wwebp-rs binary is available (downloaded release asset, see
+# neonize/download.py, or NEONIZE_WWEBP_RS_PATH), animated sticker
+# encodes go through it: it decodes once, encodes timeline chunks on
+# all cores with libwebp, and sews them back -- output equivalent to
+# the ffmpeg pipeline below. Any failure (binary missing,
+# unsupported params, nonzero exit) falls back to the ffmpeg path
+# unchanged.
+
+
+def _webp_rs_wanted(animated_gif: bool, animated: bool) -> bool:
+    """Whether an encode should try wwebp-rs first.
+
+    Animated encodes (``animated_gif`` libwebp_anim mode, plus every
+    video/gif/webm encode -- the sticker pipeline only reaches
+    ``cv_to_webp`` for non-still inputs there) take the parallel
+    path. Explicit ``animated=False`` still encodes keep the exact
+    ffmpeg rendering. The encoder itself downgrades single-frame
+    inputs to a still WebP, so widening the gate cannot turn a
+    still into an animation.
+    """
+    return animated_gif or animated
+
+
+def _ensure_webp_rs() -> str | None:
+    try:
+        from ..download import ensure_webp_rs
+    except Exception:
+        return None
+    try:
+        found = ensure_webp_rs()
+    except Exception as e:  # noqa: BLE001 - fallback is the point
+        log.warning("wwebp-rs: unavailable (%s); using ffmpeg path", e)
+        return None
+    return str(found) if found else None
+
+
+def _webp_rs_encode_with(
+    binary: str,
+    filepath: str,
+    *,
+    quality: int,
+    min_quality: int,
+    compression_level: int,
+    enforce_not_broken: bool,
+    enforce_full_duration: bool,
+    max_bytes: int,
+    max_seconds: float,
+    exif: bytes | None = None,
+) -> bytes | None:
+    """Encode ``filepath`` via webp-rs; None means caller falls back.
+
+    ``exif`` (raw EXIF bytes as built by sticker.add_exif) is
+    embedded losslessly by webp-rs, with its record size reserved
+    from ``max_bytes`` so the final file still fits.
+    """
+    if compression_level != 4:
+        # webpx's AnimationEncoder always uses libwebp's default
+        # method (4); preserve exact rendering for other levels.
+        return None
+    cmd = [
+        binary,
+        "encode",
+        "--input",
+        str(filepath),
+        "--output",
+        "-",
+        "--quality",
+        str(quality),
+        "--min-quality",
+        str(min_quality),
+        "--max-bytes",
+        str(max_bytes),
+        "--max-seconds",
+        f"{max_seconds:g}",
+    ]
+    if enforce_full_duration:
+        cmd.append("--enforce-full-duration")
+    elif enforce_not_broken:
+        cmd.append("--enforce-not-broken")
+    exif_path = None
+    try:
+        if exif is not None:
+            tmp = tempfile.NamedTemporaryFile(suffix=".exif", delete=False)
+            try:
+                tmp.write(exif)
+            finally:
+                tmp.close()
+            exif_path = tmp.name
+            cmd += ["--exif", exif_path]
+        # Generous cap (full-duration ladder is ~10 encodes); a hang
+        # must fall back to ffmpeg instead of wedging the caller.
+        proc = subprocess.run(cmd, capture_output=True, timeout=600)
+    except Exception as e:  # noqa: BLE001
+        log.warning("wwebp-rs: failed to run (%s); using ffmpeg path", e)
+        return None
+    finally:
+        if exif_path:
+            os.unlink(exif_path)
+    if proc.returncode != 0:
+        log.warning(
+            "wwebp-rs: exit %s (%s); using ffmpeg path",
+            proc.returncode,
+            proc.stderr.decode(errors="replace").strip().splitlines()[-1:] if proc.stderr else "",
+        )
+        return None
+    if not proc.stdout.startswith(b"RIFF"):
+        log.warning("wwebp-rs: unexpected output; using ffmpeg path")
+        return None
+    return proc.stdout
+
+
+def _webp_rs_probe_with(binary: str, filepath: str) -> float | None:
+    """Duration via `webp-rs probe` (libav), or None if unavailable."""
+    try:
+        proc = subprocess.run(
+            [binary, "probe", "--input", str(filepath)],
+            capture_output=True,
+            timeout=30,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        duration = float(json.loads(proc.stdout.decode())["duration"])
+    except Exception:  # noqa: BLE001
+        return None
+    return duration if duration > 0 else None
+
+
+def _webp_rs_probe(filepath: str) -> float | None:
+    binary = _ensure_webp_rs()
+    return _webp_rs_probe_with(binary, filepath) if binary else None
+
+
+def _webp_rs_set_exif(binary: str, data: bytes, exif: bytes) -> bytes | None:
+    """Embed raw EXIF ``exif`` into WebP ``data`` via `wwebp-rs set-exif`.
+
+    Lossless chunk rewrite (no re-encode), replacing the webpmux
+    subprocess where the binary is available. None on any failure;
+    callers fall back to webpmux/PIL.
+    """
+    paths: list[str] = []
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".webp", delete=False) as inp:
+            inp.write(data)
+            paths.append(inp.name)
+        with tempfile.NamedTemporaryFile(suffix=".exif", delete=False) as exf:
+            exf.write(exif)
+            paths.append(exf.name)
+        out_path = paths[0] + ".out.webp"
+        paths.append(out_path)
+        proc = subprocess.run(
+            [
+                binary,
+                "set-exif",
+                "--input",
+                paths[0],
+                "--exif-file",
+                paths[1],
+                "--output",
+                out_path,
+            ],
+            capture_output=True,
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            log.warning(
+                "wwebp-rs: set-exif exit %s; using fallback exif writer",
+                proc.returncode,
+            )
+            return None
+        with open(out_path, "rb") as file:
+            out = file.read()
+    except Exception as e:  # noqa: BLE001
+        log.warning("wwebp-rs: set-exif failed (%s); using fallback", e)
+        return None
+    finally:
+        for path in paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    return out if out.startswith(b"RIFF") else None
 
 
 class ImageFormat(Enum):
@@ -219,6 +408,8 @@ class FFProbeInfo:
 
 
 class AFFmpeg:
+    exif_embedded = False
+
     def __init__(self, data: bytes | str, prefix: str | None = None) -> None:
         """
         Initializes the FFmpeg class. If the data is a URL, it retrieves the data from the URL
@@ -269,6 +460,7 @@ class AFFmpeg:
         enforce_full_duration: bool = False,
         min_quality: int = 30,
         trim: float = 0,
+        exif: bytes | None = None,
     ) -> bytes:
         """
         Converts the input media to a 512x512 webp sticker using ffmpeg.
@@ -330,6 +522,9 @@ class AFFmpeg:
             shorter than the source. 0 (or a negative value) means no trim,
             defaults to 0.
         :type trim: float, optional
+        :param exif: Optional raw EXIF bytes to embed losslessly (webp-rs
+            path only; reserved from the size budget). Defaults to None.
+        :type exif: bytes, optional
         :return: The converted webp file as bytes.
         :rtype: bytes
         """
@@ -338,8 +533,17 @@ class AFFmpeg:
         requested_animated = animated  # kept for the fallback call
         trim_seconds = min(trim, MAX_SECONDS) if trim > 0 else 0
 
-        info = await self.extract_info()
-        source_duration = float(info.format.duration or 0)
+        # Duration via webp-rs probe when this encode will go through
+        # webp-rs anyway -- avoids an ffprobe subprocess on that path.
+        # extract_info (ffprobe) is fetched lazily only for the
+        # ffmpeg fallback below.
+        info = None
+        source_duration = None
+        if _webp_rs_wanted(animated_gif, requested_animated):
+            source_duration = await asyncio.to_thread(_webp_rs_probe, self.filepath)
+        if source_duration is None:
+            info = await self.extract_info()
+            source_duration = float(info.format.duration or 0)
         duration = int(source_duration) or 1
         if duration > MAX_SECONDS and animated:
             duration = MAX_SECONDS
@@ -356,12 +560,52 @@ class AFFmpeg:
             duration = max(1, int(trim_seconds))  # used for the bitrate hint
 
         decoder: list[str] = []
-        if is_webm:
+        if is_webm and info is not None:
             codec = info.streams[0].codec_name
             decoder = ["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"]
 
+        if _webp_rs_wanted(animated_gif, requested_animated):
+            binary = await asyncio.to_thread(_ensure_webp_rs)
+            if binary:
+                encoded = await asyncio.to_thread(
+                    _webp_rs_encode_with,
+                    binary,
+                    self.filepath,
+                    quality=quality,
+                    min_quality=min_quality,
+                    compression_level=compression_level,
+                    enforce_not_broken=enforce_not_broken,
+                    enforce_full_duration=enforce_full_duration,
+                    max_bytes=MAX_STICKER_FILESIZE,
+                    max_seconds=clip_seconds,
+                    exif=exif,
+                )
+                if encoded is not None:
+                    self.exif_embedded = exif is not None
+                    return encoded
+
+        if info is None:
+            info = await self.extract_info()
+            if is_webm:
+                codec = info.streams[0].codec_name
+                decoder = ["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"]
+
+        # libwebp encoding is single-threaded, but decoding and the
+        # scale/pad filters parallelize: hand ffmpeg every core for
+        # those stages (the ladder probes above parallelize the rest).
+        threads = str(os.cpu_count() or 1)
+
         def build_cmd(out: str, q: int, fps: int, size: int, limit: bool) -> list[str]:
-            cmd = ["ffmpeg", *decoder, "-i", self.filepath]
+            cmd = [
+                "ffmpeg",
+                "-filter_threads",
+                threads,
+                *decoder,
+                "-threads",
+                threads,
+                "-i",
+                self.filepath,
+            ]
             if animated:
                 cmd += ["-ss", "00:00:00.0", "-t", f"{clip_seconds:g}"]
             cmd += [
@@ -392,6 +636,7 @@ class AFFmpeg:
                     "-b:v",
                     f"{MAX_STICKER_FILESIZE // duration}k",
                 ]
+            cmd += ["-threads", threads]
             cmd.append(out)
             return cmd
 
@@ -412,12 +657,42 @@ class AFFmpeg:
         ladder = [(15, 512), (12, 512), (10, 512), (10, 448), (8, 384)]
         min_q = min(min_quality, quality)
 
-        for fps, size in ladder:
-            buf = await encode(quality, fps, size)  # best case: fits at full quality
+        # Ladder probes are independent ffmpeg subprocesses (the libwebp
+        # encoder itself is single-threaded). Probe the first step alone
+        # (the common case fits there, so nothing is wasted); only when
+        # it does not fit, run the remaining probes concurrently --
+        # capped at the CPU count -- and walk them in ladder order, so
+        # the selected buffer is identical to the sequential version.
+        semaphore = asyncio.Semaphore(os.cpu_count() or 1)
+
+        async def probe(q: int, fps: int, size: int) -> bytes:
+            async with semaphore:
+                return await encode(q, fps, size)
+
+        first = await encode(quality, *ladder[0])
+        if len(first) <= MAX_STICKER_FILESIZE:
+            return first
+
+        jobs: list[tuple[int, int, int]] = []
+        keys: list[tuple[int, str]] = []
+        if min_q != quality:
+            jobs.append((min_q, *ladder[0]))
+            keys.append((0, "floor"))
+        for i, (fps, size) in enumerate(ladder[1:], start=1):
+            jobs.append((quality, fps, size))
+            keys.append((i, "quality"))
+            if min_q != quality:
+                jobs.append((min_q, fps, size))
+                keys.append((i, "floor"))
+        probed = dict(zip(keys, await asyncio.gather(*(probe(*job) for job in jobs))))
+
+        for i, (fps, size) in enumerate(ladder):
+            buf = first if i == 0 else probed[(i, "quality")]
             if len(buf) <= MAX_STICKER_FILESIZE:
                 return buf
-
-            floor = await encode(min_q, fps, size)  # can this step fit at all?
+            if min_q == quality:
+                continue
+            floor = probed[(i, "floor")]
             if len(floor) > MAX_STICKER_FILESIZE:
                 continue  # go to the next fps/scale step
 
@@ -443,6 +718,7 @@ class AFFmpeg:
             compression_level=compression_level,
             enforce_full_duration=False,
             trim=trim,
+            exif=exif,
         )
 
     async def call(self, cmd: list[str]):
@@ -799,6 +1075,8 @@ class AFFmpeg:
 
 
 class FFmpeg:
+    exif_embedded = False
+
     def __init__(self, data: bytes | str, prefix: str | None = None) -> None:
         """
         Initializes the FFmpeg class. If the data is a URL, it retrieves the data from the URL
@@ -847,6 +1125,7 @@ class FFmpeg:
         enforce_full_duration: bool = False,
         min_quality: int = 30,
         trim: float = 0,
+        exif: bytes | None = None,
     ) -> bytes:
         """
         Converts the input media to a 512x512 webp sticker using ffmpeg.
@@ -908,6 +1187,9 @@ class FFmpeg:
             shorter than the source. 0 (or a negative value) means no trim,
             defaults to 0.
         :type trim: float, optional
+        :param exif: Optional raw EXIF bytes to embed losslessly (webp-rs
+            path only; reserved from the size budget). Defaults to None.
+        :type exif: bytes, optional
         :return: The converted webp file as bytes.
         :rtype: bytes
         """
@@ -916,8 +1198,17 @@ class FFmpeg:
         requested_animated = animated
         trim_seconds = min(trim, MAX_SECONDS) if trim > 0 else 0
 
-        info = self.extract_info()
-        source_duration = float(info.format.duration or 0)
+        # Duration via webp-rs probe when this encode will go through
+        # webp-rs anyway -- avoids an ffprobe subprocess on that path.
+        # extract_info (ffprobe) is fetched lazily only for the
+        # ffmpeg fallback below.
+        info = None
+        source_duration = None
+        if _webp_rs_wanted(animated_gif, requested_animated):
+            source_duration = _webp_rs_probe(self.filepath)
+        if source_duration is None:
+            info = self.extract_info()
+            source_duration = float(info.format.duration or 0)
         duration = int(source_duration) or 1
         if duration > MAX_SECONDS and animated:
             duration = MAX_SECONDS
@@ -934,12 +1225,51 @@ class FFmpeg:
             duration = max(1, int(trim_seconds))
 
         decoder = []
-        if is_webm:
+        if is_webm and info is not None:
             codec = info.streams[0].codec_name
             decoder = ["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"]
 
+        if _webp_rs_wanted(animated_gif, requested_animated):
+            binary = _ensure_webp_rs()
+            if binary:
+                encoded = _webp_rs_encode_with(
+                    binary,
+                    self.filepath,
+                    quality=quality,
+                    min_quality=min_quality,
+                    compression_level=compression_level,
+                    enforce_not_broken=enforce_not_broken,
+                    enforce_full_duration=enforce_full_duration,
+                    max_bytes=MAX_STICKER_FILESIZE,
+                    max_seconds=clip_seconds,
+                    exif=exif,
+                )
+                if encoded is not None:
+                    self.exif_embedded = exif is not None
+                    return encoded
+
+        if info is None:
+            info = self.extract_info()
+            if is_webm:
+                codec = info.streams[0].codec_name
+                decoder = ["-c:v", "libvpx-vp9" if codec == "vp9" else "libvpx"]
+
+        # libwebp encoding is single-threaded, but decoding and the
+        # scale/pad filters parallelize: hand ffmpeg every core for
+        # those stages (the ladder probes above parallelize the rest).
+        threads = str(os.cpu_count() or 1)
+
         def build_cmd(out, q, fps, size, limit):
-            cmd = ["ffmpeg", *decoder, "-i", self.filepath]
+            cmd = [
+                "ffmpeg",
+                "-filter_threads",
+                threads,
+                *decoder,
+                "-threads",
+                threads,
+                "-i",
+                self.filepath,
+            ]
             if animated:
                 cmd += ["-ss", "00:00:00.0", "-t", f"{clip_seconds:g}"]
             cmd += [
@@ -970,6 +1300,7 @@ class FFmpeg:
                     "-b:v",
                     f"{MAX_STICKER_FILESIZE // duration}k",
                 ]
+            cmd += ["-threads", threads]
             cmd.append(out)
             return cmd
 
@@ -989,12 +1320,40 @@ class FFmpeg:
         ladder = [(15, 512), (12, 512), (10, 512), (10, 448), (8, 384)]
         min_q = min(min_quality, quality)
 
-        for fps, size in ladder:
-            buf = encode(quality, fps, size)
+        # Ladder probes are independent ffmpeg subprocesses (the libwebp
+        # encoder itself is single-threaded). Probe the first step alone
+        # (the common case fits there, so nothing is wasted); only when
+        # it does not fit, run the remaining probes concurrently --
+        # capped at the CPU count -- and walk them in ladder order, so
+        # the selected buffer is identical to the sequential version.
+        first = encode(quality, *ladder[0])
+        if len(first) <= MAX_STICKER_FILESIZE:
+            return first
+
+        def probe_many(jobs):
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as ex:
+                return list(ex.map(lambda a: encode(*a), jobs))
+
+        jobs = []
+        keys = []
+        if min_q != quality:
+            jobs.append((min_q, *ladder[0]))
+            keys.append((0, "floor"))
+        for i, (fps, size) in enumerate(ladder[1:], start=1):
+            jobs.append((quality, fps, size))
+            keys.append((i, "quality"))
+            if min_q != quality:
+                jobs.append((min_q, fps, size))
+                keys.append((i, "floor"))
+        probed = dict(zip(keys, probe_many(jobs)))
+
+        for i, (fps, size) in enumerate(ladder):
+            buf = first if i == 0 else probed[(i, "quality")]
             if len(buf) <= MAX_STICKER_FILESIZE:
                 return buf
-
-            floor = encode(min_q, fps, size)
+            if min_q == quality:
+                continue
+            floor = probed[(i, "floor")]
             if len(floor) > MAX_STICKER_FILESIZE:
                 continue
 
@@ -1018,6 +1377,7 @@ class FFmpeg:
             compression_level=compression_level,
             enforce_full_duration=False,
             trim=trim,
+            exif=exif,
         )
 
     def call(self, cmd: list[str]):

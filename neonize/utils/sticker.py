@@ -11,7 +11,7 @@ from PIL import Image, ImageSequence
 
 from ..exc import ConvertStickerError
 from .calc import auto_sticker, original_sticker
-from .ffmpeg import AFFmpeg, FFmpeg
+from .ffmpeg import AFFmpeg, FFmpeg, _ensure_webp_rs, _webp_rs_set_exif
 from .iofile import (
     TemporaryFile,
     get_bytes_from_name_or_url,
@@ -51,11 +51,28 @@ def webpmux_is_installed():
     return is_executable_installed("webpmux")
 
 
-MAX_STICKER_SIZE = 512000
-WEBPMUX_IS_AVAILABLE = False
-if webpmux_is_installed():
-    MAX_STICKER_SIZE = 712000
-    WEBPMUX_IS_AVAILABLE = True
+def _webp_rs_present() -> bool:
+    """An already-present wwebp-rs binary, without downloading one."""
+    try:
+        from ..download import find_webp_rs
+
+        return find_webp_rs() is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# At import time we only look (never download): if neither exif
+# writer is present, encodes stay within the conservative cap.
+WWEBP_RS_IS_AVAILABLE = _webp_rs_present()
+WEBPMUX_IS_AVAILABLE = webpmux_is_installed()
+MAX_STICKER_SIZE = 712000 if (WEBPMUX_IS_AVAILABLE or WWEBP_RS_IS_AVAILABLE) else 512000
+
+
+def _write_exif_webp_rs(sticker: bytes, exif: bytes) -> bytes | None:
+    """Embed EXIF via wwebp-rs `set-exif` (downloads the binary if
+    needed); None when unavailable so callers use webpmux/PIL."""
+    binary = _ensure_webp_rs()
+    return _webp_rs_set_exif(binary, sticker, exif) if binary else None
 
 
 async def aio_convert_to_sticker(
@@ -82,7 +99,18 @@ async def aio_convert_to_sticker(
             enforce_full_duration=enforce_full_duration,
             min_quality=min_quality,
             trim=trim,
+            exif=add_exif(name, packname),
         )
+        saved_exif = getattr(ffmpeg, "exif_embedded", False)
+    if saved_exif:
+        return sticker, True
+    # Encode went through ffmpeg (or wwebp-rs without exif): write
+    # the EXIF with wwebp-rs set-exif when available, else webpmux.
+    buf = await asyncio.to_thread(
+        _write_exif_webp_rs, sticker, add_exif(name=name, packname=packname)
+    )
+    if buf is not None:
+        return buf, True
     if not WEBPMUX_IS_AVAILABLE:
         return sticker, False
 
@@ -109,6 +137,11 @@ async def aio_convert_to_sticker(
 
 
 async def aio_add_exif_to_sticker(sticker, name, packname):
+    buf = await asyncio.to_thread(
+        _write_exif_webp_rs, sticker, add_exif(name=name, packname=packname)
+    )
+    if buf is not None:
+        return buf
     if not WEBPMUX_IS_AVAILABLE:
         return None
     exif_filename = TemporaryFile(prefix=None, touch=False).__enter__()
@@ -157,7 +190,16 @@ def convert_to_sticker(
             enforce_full_duration=enforce_full_duration,
             min_quality=min_quality,
             trim=trim,
+            exif=add_exif(name, packname),
         )
+        saved_exif = getattr(ffmpeg, "exif_embedded", False)
+    if saved_exif:
+        return sticker, True
+    # Encode went through ffmpeg (or wwebp-rs without exif): write
+    # the EXIF with wwebp-rs set-exif when available, else webpmux.
+    buf = _write_exif_webp_rs(sticker, add_exif(name=name, packname=packname))
+    if buf is not None:
+        return buf, True
     if not WEBPMUX_IS_AVAILABLE:
         return sticker, False
 
@@ -184,6 +226,9 @@ def convert_to_sticker(
 
 
 def add_exif_to_sticker(sticker, name, packname):
+    buf = _write_exif_webp_rs(sticker, add_exif(name=name, packname=packname))
+    if buf is not None:
+        return buf
     if not WEBPMUX_IS_AVAILABLE:
         return None
     exif_filename = TemporaryFile(prefix=None, touch=False).__enter__()
