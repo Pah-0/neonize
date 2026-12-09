@@ -9,7 +9,7 @@ from tqdm import tqdm
 
 from .utils.platform import arch_normalizer, generated_name
 
-__GONEONIZE_VERSION__ = "0.3.13.10"
+__GONEONIZE_VERSION__ = "0.3.13.11"
 __GIT_RELEASE_URL__ = "https://github.com/Pah-0/neonize"
 # webp-rs (parallel sticker encoder) ships as a release asset of this
 # repo under its own tag, next to the goneonize library assets.
