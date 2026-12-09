@@ -128,6 +128,9 @@ def test_webp_rs_encode_with_fake_binary(tmp_path):
     assert "encode" in calls
     assert "--enforce-full-duration" in calls
     assert "--exif" in calls
+    # Infinite loop passed explicitly (WebP ANIM loop_count=0),
+    # matching the ffmpeg fallback's "-loop 0".
+    assert "--loop 0" in calls
 
 
 @pytest.mark.skipif(os.name == "nt", reason="fake binary is a shell script")
@@ -173,3 +176,95 @@ def test_webp_rs_probe_with_fake_binary(tmp_path):
     assert _webp_rs_probe_with(str(exe), "in.mp4") == 4.5
     bad = _fake_binary(tmp_path, "echo nope >&2\nexit 1\n")
     assert _webp_rs_probe_with(str(bad), "in.mp4") is None
+
+
+def test_webp_rs_version_format():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", __WEBPRS_VERSION__)
+
+
+def test_webp_rs_checksum_verification(tmp_path, monkeypatch):
+    import hashlib
+
+    import neonize.download as dl
+
+    payload = b"\x7fELF fake binary payload"
+    dest = tmp_path / "wwebp-rs-testbin"
+
+    def fake_download(url, fname, chunk_size=1024):
+        from pathlib import Path as _P
+
+        _P(fname).write_bytes(payload)
+
+    monkeypatch.setattr(dl, "__download", fake_download)
+    monkeypatch.setattr(dl, "webp_rs_path", lambda versioned=True: dest)
+
+    # Matching checksum: accepted.
+    good = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setattr(dl, "_expected_webp_rs_checksum", lambda: good)
+    assert dl.download_webp_rs().read_bytes() == payload
+
+    # Mismatch: raises and the bad file is removed (ensure_webp_rs
+    # turns this into the ffmpeg fallback).
+    monkeypatch.setattr(dl, "_expected_webp_rs_checksum", lambda: "0" * 64)
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        dl.download_webp_rs()
+    assert not dest.exists()
+
+    # No sidecar (older release): accepted for compatibility.
+    monkeypatch.setattr(dl, "_expected_webp_rs_checksum", lambda: None)
+    assert dl.download_webp_rs().read_bytes() == payload
+
+
+def test_pil_exif_save_size_postcheck():
+    import random
+    from io import BytesIO
+
+    from PIL import Image
+
+    from neonize.exc import ConvertStickerError
+    from neonize.utils.sticker import _save_sticker_with_exif_checked, add_exif
+
+    rng = random.Random(42)
+    frames = []
+    for _ in range(6):
+        img = Image.new("RGB", (256, 256))
+        img.putdata(
+            [(rng.randrange(256), rng.randrange(256), rng.randrange(256)) for _ in range(256 * 256)]
+        )
+        frames.append(img)
+    src = BytesIO()
+    frames[0].save(
+        src,
+        format="webp",
+        save_all=True,
+        append_images=frames[1:],
+        duration=100,
+        loop=0,
+        quality=90,
+    )
+    src.seek(0)
+    stk = Image.open(src)
+
+    buf = _save_sticker_with_exif_checked(stk, add_exif("n", "p"), limit=60_000)
+    assert len(buf.getvalue()) <= 60_000
+
+    with pytest.raises(ConvertStickerError):
+        _save_sticker_with_exif_checked(stk, add_exif("n", "p"), limit=200)
+
+    # Per-frame durations are preserved via ANMF parsing (Pillow's
+    # WebP reader does not expose durations in frame.info).
+    from neonize.utils.sticker import _webp_frame_durations
+
+    solid = [Image.new("RGBA", (64, 64), (i * 40, 0, 0, 255)) for i in range(3)]
+    src2 = BytesIO()
+    solid[0].save(
+        src2,
+        format="webp",
+        save_all=True,
+        append_images=solid[1:],
+        duration=[40, 80, 120],
+        loop=0,
+    )
+    src2.seek(0)
+    out = _save_sticker_with_exif_checked(Image.open(src2), add_exif("n", "p"))
+    assert _webp_frame_durations(out.getvalue()) == [40, 80, 120]

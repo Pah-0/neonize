@@ -1,3 +1,4 @@
+import hashlib
 import os
 import platform
 import shutil
@@ -12,7 +13,7 @@ __GONEONIZE_VERSION__ = "0.3.13.10"
 __GIT_RELEASE_URL__ = "https://github.com/Pah-0/neonize"
 # webp-rs (parallel sticker encoder) ships as a release asset of this
 # repo under its own tag, next to the goneonize library assets.
-__WEBPRS_VERSION__ = "0.1.0"
+__WEBPRS_VERSION__ = "0.1.3"
 __WEBPRS_RELEASE_URL__ = "https://github.com/Pah-0/wwebp-rs"
 
 
@@ -160,8 +161,44 @@ def ensure_webp_rs() -> Path | None:
     return _wwebp_rs_cache
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _expected_webp_rs_checksum() -> str | None:
+    """Expected SHA-256 of this platform's asset from its
+    ``.sha256`` release sidecar, or None when the release has
+    no sidecar (pre-0.1.3 releases) or it cannot be fetched.
+    A present-but-mismatching checksum is always fatal in
+    :func:`download_webp_rs`; a missing one is accepted for
+    backward compatibility with older pinned releases."""
+    url = (
+        f"{__WEBPRS_RELEASE_URL__}/releases/download/"
+        f"wwebp-rs-v{__WEBPRS_VERSION__}/{webp_rs_asset_name()}.sha256"
+    )
+    try:
+        resp = requests.get(url, timeout=30)
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    parts = resp.text.split()
+    return parts[0].lower() if parts else None
+
+
 def download_webp_rs() -> Path:
-    """Download the webp-rs release asset and return its path."""
+    """Download the webp-rs release asset and return its path.
+
+    The download is verified against the release's ``.sha256``
+    sidecar when one exists; a mismatch deletes the file and
+    raises, which ``ensure_webp_rs`` turns into the ffmpeg
+    fallback. (Already-downloaded cache files are trusted as
+    local FS state and not re-verified on every startup.)
+    """
     dest = webp_rs_path()
     part = dest.with_name(dest.name + ".part")
     try:
@@ -172,6 +209,13 @@ def download_webp_rs() -> Path:
         )
         os.replace(part, dest)
         os.chmod(dest, 0o755)
+        expected = _expected_webp_rs_checksum()
+        if expected is not None and _sha256_file(dest) != expected:
+            dest.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"wwebp-rs checksum mismatch for {webp_rs_asset_name()} "
+                f"(expected sha256 {expected}); refusing downloaded binary"
+            )
     finally:
         part.unlink(missing_ok=True)
     return dest

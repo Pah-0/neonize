@@ -87,6 +87,58 @@ def _write_exif_webp_rs(sticker: bytes, exif: bytes) -> bytes | None:
     return _webp_rs_set_exif(binary, sticker, exif) if binary else None
 
 
+def _save_sticker_with_exif_checked(stk, exif: bytes, limit: int = FINAL_STICKER_LIMIT) -> BytesIO:
+    """PIL EXIF re-encode with a hard size post-check.
+
+    Used only when wwebp-rs could not embed EXIF, so PIL
+    re-encodes the sticker with the EXIF block attached.
+    PIL's WebP output size is uncontrolled (the reason the
+    no-binary encode budget is conservative), so try qualities
+    high-to-low and then truncate frames until the result fits
+    the final WhatsApp limit. Per-frame durations are preserved
+    from the source frames. Raises ConvertStickerError when
+    even a single low-quality frame does not fit.
+    """
+    # Capture source bytes first: iterating replaces stk.fp.
+    # Per-frame durations are not reliably exposed via frame.info
+    # (Pillow's WebP reader lags them by a frame), so parse the
+    # ANMF headers from the source bytes when available instead.
+    # Callers pass images opened from BytesIO.
+    fp = getattr(stk, "fp", None)
+    parsed = _webp_frame_durations(fp.getvalue()) if isinstance(fp, BytesIO) else []
+    frames = [frame.copy() for frame in ImageSequence.Iterator(stk)]
+    if not frames:
+        frames = [stk.copy()]
+    if len(parsed) == len(frames):
+        durations = parsed
+    else:
+        durations = [100] * len(frames)
+    for frame, duration in zip(frames, durations):
+        frame.info["duration"] = duration
+    count = len(frames)
+    while True:
+        for quality in (80, 65, 50, 35, 20):
+            buf = BytesIO()
+            frames[0].save(
+                buf,
+                format="webp",
+                exif=exif,
+                save_all=True,
+                append_images=frames[1:count],
+                duration=durations[:count],
+                loop=0,
+                quality=quality,
+            )
+            if len(buf.getvalue()) <= limit:
+                return buf
+        if count == 1:
+            raise ConvertStickerError(
+                f"sticker does not fit the {limit}-byte limit even as a "
+                "single low-quality frame (PIL EXIF fallback path)"
+            )
+        count = max(1, count // 2)
+
+
 async def aio_convert_to_sticker(
     file: bytes,
     name="",
@@ -234,13 +286,7 @@ async def aio_convert_to_webp(
             stk = Image.open(BytesIO(sticker))
             io_save = BytesIO()
     if not saved_exif:
-        stk.save(
-            io_save,
-            format="webp",
-            exif=add_exif(name, packname),
-            save_all=True,
-            loop=0,
-        )
+        io_save = _save_sticker_with_exif_checked(stk, add_exif(name, packname))
     return io_save.getvalue(), animated
 
 
@@ -304,14 +350,24 @@ def convert_to_webp(
             stk = Image.open(BytesIO(sticker))
             io_save = BytesIO()
     if not saved_exif:
-        stk.save(
-            io_save,
-            format="webp",
-            exif=add_exif(name, packname),
-            save_all=True,
-            loop=0,
-        )
+        io_save = _save_sticker_with_exif_checked(stk, add_exif(name, packname))
     return io_save.getvalue(), animated
+
+
+def _webp_frame_durations(data: bytes) -> list[int]:
+    """Per-frame ANMF durations (ms) of an animated WebP, in order."""
+    durations: list[int] = []
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return durations
+    pos, end = 12, len(data)
+    while pos + 8 <= end:
+        tag = data[pos : pos + 4]
+        size = int.from_bytes(data[pos + 4 : pos + 8], "little")
+        body = pos + 8
+        if tag == b"ANMF" and size >= 16 and body + 16 <= end:
+            durations.append(int.from_bytes(data[body + 12 : body + 15], "little"))
+        pos = body + size + (size & 1)
+    return durations
 
 
 def webp_duration(data: bytes) -> float:

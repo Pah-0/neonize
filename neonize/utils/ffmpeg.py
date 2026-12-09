@@ -137,6 +137,11 @@ def _webp_rs_encode_with(
         str(max_bytes),
         "--max-seconds",
         f"{max_seconds:g}",
+        # Infinite loop (WebP ANIM loop_count=0), matching the
+        # ffmpeg fallback's explicit "-loop 0". Passed explicitly
+        # rather than relying on the binary's CLI default.
+        "--loop",
+        "0",
     ]
     if enforce_full_duration:
         cmd.append("--enforce-full-duration")
