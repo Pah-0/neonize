@@ -65,7 +65,7 @@ library and exposed to Python through a zero-copy FFI layer.
 ### Prerequisites
 
 - Python 3.10 or newer
-- FFmpeg (required for media operations: stickers, audio, video, thumbnails)
+- FFmpeg (required for media operations: stickers, audio, video, thumbnails). Sticker encoding prefers the wwebp-rs binary (auto-downloaded and checksum-verified on first use; FFmpeg remains the fallback).
 
 ### Installation
 
