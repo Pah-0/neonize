@@ -13,7 +13,7 @@ __GONEONIZE_VERSION__ = "0.3.13.11"
 __GIT_RELEASE_URL__ = "https://github.com/Pah-0/neonize"
 # webp-rs (parallel sticker encoder) ships as a release asset of this
 # repo under its own tag, next to the goneonize library assets.
-__WEBPRS_VERSION__ = "0.1.3"
+__WEBPRS_VERSION__ = "0.1.4"
 __WEBPRS_RELEASE_URL__ = "https://github.com/Pah-0/wwebp-rs"
 
 
