@@ -959,6 +959,9 @@ class AFFmpeg:
         Compute a WhatsApp-style waveform (n values, 0-100) and the real
         length in whole seconds for the first `duration` seconds of the audio.
         """
+        # -t 0 makes ffmpeg produce no samples at all (e.g. a sub-second
+        # sticker truncated to int(0.5) == 0), which must not fail the send
+        duration = max(1, duration)
         temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.pcm")
         try:
             await self.call(
@@ -988,7 +991,9 @@ class AFFmpeg:
         samples = array.array("h")
         samples.frombytes(pcm[: len(pcm) // 2 * 2])
         if not samples:
-            raise ValueError("ffmpeg produced no audio samples")
+            # Nothing decoded (silent/short/corrupt input): the waveform is
+            # cosmetic metadata, so report a flat one instead of failing
+            return bytes(n), duration
 
         seconds = min(duration, max(1, round(len(samples) / 8000)))
         if len(samples) < n:
@@ -1610,6 +1615,9 @@ class FFmpeg:
         return buf
 
     def waveform(self, duration: int, n: int = 64) -> tuple[bytes, int]:
+        # -t 0 makes ffmpeg produce no samples at all (e.g. a sub-second
+        # sticker truncated to int(0.5) == 0), which must not fail the send
+        duration = max(1, duration)
         temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.pcm")
         try:
             self.call(
@@ -1639,7 +1647,9 @@ class FFmpeg:
         samples = array.array("h")
         samples.frombytes(pcm[: len(pcm) // 2 * 2])
         if not samples:
-            raise ValueError("ffmpeg produced no audio samples")
+            # Nothing decoded (silent/short/corrupt input): the waveform is
+            # cosmetic metadata, so report a flat one instead of failing
+            return bytes(n), duration
 
         seconds = min(duration, max(1, round(len(samples) / 8000)))
         if len(samples) < n:
