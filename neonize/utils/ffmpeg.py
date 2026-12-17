@@ -791,6 +791,29 @@ class AFFmpeg:
         os.remove(temp)
         return buf
 
+    async def to_jpeg(self) -> bytes:
+        """Converts the first frame of the input image/video to JPEG bytes."""
+        temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.jpg")
+        try:
+            await self.call(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    self.filepath,
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "3",
+                    temp,
+                ]
+            )
+            with open(temp, "rb") as file:
+                return file.read()
+        finally:
+            if os.path.exists(temp):
+                os.remove(temp)
+
     async def to_mp4_reencode(self) -> bytes:
         """Converts/re-encodes video to H.264 with AAC copy and faststart."""
         temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.mp4")
@@ -1525,6 +1548,29 @@ class FFmpeg:
             buf = file.read()
         os.remove(temp)
         return buf
+
+    def to_jpeg(self) -> bytes:
+        """Converts the first frame of the input image/video to JPEG bytes."""
+        temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.jpg")
+        try:
+            self.call(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    self.filepath,
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "3",
+                    temp,
+                ]
+            )
+            with open(temp, "rb") as file:
+                return file.read()
+        finally:
+            if os.path.exists(temp):
+                os.remove(temp)
 
     def extract_thumbnail(
         self,

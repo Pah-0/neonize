@@ -1749,6 +1749,12 @@ class NewClient:
         :rtype: Message
         """
         n_file = get_bytes_from_name_or_url(file)
+        # WhatsApp photos only display JPEG/PNG; anything else (webp, avif,
+        # heic, gif...) is re-encoded to JPEG first, or the recipient just
+        # sees a broken media placeholder
+        if magic.from_buffer(n_file, mime=True) not in ("image/jpeg", "image/png"):
+            with FFmpeg(n_file) as ffmpeg:
+                n_file = ffmpeg.to_jpeg()
         img = Image.open(BytesIO(n_file))
         img.thumbnail(AspectRatioMethod(*img.size, res=200))
         if spoiler:
