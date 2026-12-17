@@ -814,6 +814,27 @@ class AFFmpeg:
             if os.path.exists(temp):
                 os.remove(temp)
 
+    async def to_png(self) -> bytes:
+        """Converts the first frame of the input image/video to PNG bytes."""
+        temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.png")
+        try:
+            await self.call(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    self.filepath,
+                    "-frames:v",
+                    "1",
+                    temp,
+                ]
+            )
+            with open(temp, "rb") as file:
+                return file.read()
+        finally:
+            if os.path.exists(temp):
+                os.remove(temp)
+
     async def to_mp4_reencode(self) -> bytes:
         """Converts/re-encodes video to H.264 with AAC copy and faststart."""
         temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.mp4")
@@ -1563,6 +1584,27 @@ class FFmpeg:
                     "1",
                     "-q:v",
                     "3",
+                    temp,
+                ]
+            )
+            with open(temp, "rb") as file:
+                return file.read()
+        finally:
+            if os.path.exists(temp):
+                os.remove(temp)
+
+    def to_png(self) -> bytes:
+        """Converts the first frame of the input image/video to PNG bytes."""
+        temp = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.png")
+        try:
+            self.call(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    self.filepath,
+                    "-frames:v",
+                    "1",
                     temp,
                 ]
             )

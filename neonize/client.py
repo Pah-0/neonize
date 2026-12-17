@@ -1750,11 +1750,21 @@ class NewClient:
         """
         n_file = get_bytes_from_name_or_url(file)
         # WhatsApp photos only display JPEG/PNG; anything else (webp, avif,
-        # heic, gif...) is re-encoded to JPEG first, or the recipient just
-        # sees a broken media placeholder
+        # heic, gif...) is re-encoded first, or the recipient just sees a
+        # broken media placeholder. PNG when the source carries transparency
+        # (graphics keep their edges and alpha), JPEG otherwise: lossless
+        # PNG photos are many times larger and gain nothing over a high
+        # quality JPEG
         if magic.from_buffer(n_file, mime=True) not in ("image/jpeg", "image/png"):
+            try:
+                probe = Image.open(BytesIO(n_file))
+                has_alpha = probe.mode in ("RGBA", "LA") or (
+                    probe.mode == "P" and "transparency" in probe.info
+                )
+            except Exception:
+                has_alpha = False
             with FFmpeg(n_file) as ffmpeg:
-                n_file = ffmpeg.to_jpeg()
+                n_file = ffmpeg.to_png() if has_alpha else ffmpeg.to_jpeg()
         img = Image.open(BytesIO(n_file))
         img.thumbnail(AspectRatioMethod(*img.size, res=200))
         if spoiler:
