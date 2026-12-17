@@ -48,6 +48,7 @@ Under the hood they call this helper to coerce the value into a `JID`:
         - send_document
         - send_sticker
         - send_stickerpack
+        - send_audio_stickerpack
         - send_album
         - send_contact
         - send_interactive_message
@@ -68,6 +69,7 @@ Under the hood they call this helper to coerce the value into a `JID`:
         - build_document_message
         - build_sticker_message
         - build_stickerpack_message
+        - build_audio_stickerpack_message
         - build_album_content
         - build_reply_message
         - build_poll_vote_creation

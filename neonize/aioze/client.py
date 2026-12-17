@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import ctypes
+import hashlib
 import json
 import logging
 import re
@@ -1361,21 +1362,33 @@ class NewAClient:
             add_msg_secret=add_msg_secret,
         )
 
-    async def _process_single_pack(
+    async def _make_sticker_pack(
         self,
         stickers: list[list[bytes, bool]],
         pack_name: str,
         publisher: str = "",
-        quoted: neonize_proto.Message | None = None,
-    ) -> Message:
+        sticker_audios: list | None = None,
+        audio_max_seconds: float = 10.0,
+    ) -> StickerPackMessage:
         """
-        Helper function to process a single sticker pack chunk
+        Build (but do not wrap) the StickerPackMessage for a single pack chunk.
 
+        When ``sticker_audios`` is given, it must align by index with
+        ``stickers``; entries may be None (silent sticker) or audio sources
+        (path, URL or bytes) that are trimmed/encoded and bundled into the
+        pack ZIP next to their sticker.
         """
         zip_dict = {}
         # Upload all stickers concurrently
         funcs = [
-            self._upload_sticker(sticker, animated, zip_dict) for sticker, animated in stickers
+            self._upload_sticker(
+                sticker,
+                animated,
+                zip_dict,
+                (sticker_audios[idx] if sticker_audios is not None else None),
+                audio_max_seconds=audio_max_seconds,
+            )
+            for idx, (sticker, animated) in enumerate(stickers)
         ]
         sticker_metadata = await asyncio.gather(*funcs)
 
@@ -1404,37 +1417,84 @@ class NewAClient:
         img_hash = base64.b64encode(thumbnail.FileSHA256).decode("utf-8").replace("/", "-")
         upload = await self.upload(sticker_pack, MediaType.MediaStickerPack)
 
-        message = Message(
-            stickerPackMessage=StickerPackMessage(
-                stickerPackID=sticker_id,
-                name=pack_name,
-                publisher=publisher,
-                stickers=sticker_metadata,
-                # fileLength=upload.FileLength,
-                fileLength=upload.FileLength,
-                fileSHA256=upload.FileSHA256,
-                fileEncSHA256=upload.FileEncSHA256,
-                mediaKey=upload.MediaKey,
-                directPath=upload.DirectPath,
-                mediaKeyTimestamp=int(time.time()),
-                trayIconFileName=tray_icon,
-                thumbnailDirectPath=thumbnail.DirectPath,
-                thumbnailSHA256=thumbnail.FileSHA256,
-                thumbnailEncSHA256=thumbnail.FileEncSHA256,
-                thumbnailHeight=252,
-                thumbnailWidth=252,
-                imageDataHash=img_hash,
-                stickerPackSize=file_size,
-                # stickerPackOrigin=StickerPackMessage.StickerPackOrigin.USER_CREATED,
-                stickerPackOrigin=StickerPackMessage.StickerPackOrigin.THIRD_PARTY,
-            )
+        return StickerPackMessage(
+            stickerPackID=sticker_id,
+            name=pack_name,
+            publisher=publisher,
+            stickers=sticker_metadata,
+            # fileLength=upload.FileLength,
+            fileLength=upload.FileLength,
+            fileSHA256=upload.FileSHA256,
+            fileEncSHA256=upload.FileEncSHA256,
+            mediaKey=upload.MediaKey,
+            directPath=upload.DirectPath,
+            mediaKeyTimestamp=int(time.time()),
+            trayIconFileName=tray_icon,
+            thumbnailDirectPath=thumbnail.DirectPath,
+            thumbnailSHA256=thumbnail.FileSHA256,
+            thumbnailEncSHA256=thumbnail.FileEncSHA256,
+            thumbnailHeight=252,
+            thumbnailWidth=252,
+            imageDataHash=img_hash,
+            stickerPackSize=file_size,
+            # stickerPackOrigin=StickerPackMessage.StickerPackOrigin.USER_CREATED,
+            stickerPackOrigin=StickerPackMessage.StickerPackOrigin.THIRD_PARTY,
         )
+
+    async def _process_single_pack(
+        self,
+        stickers: list[list[bytes, bool]],
+        pack_name: str,
+        publisher: str = "",
+        quoted: neonize_proto.Message | None = None,
+    ) -> Message:
+        """
+        Helper function to process a single sticker pack chunk
+
+        """
+        pack = await self._make_sticker_pack(stickers, pack_name, publisher)
+        message = Message(stickerPackMessage=pack)
         if quoted:
             message.stickerPackMessage.contextInfo.MergeFrom(self._make_quoted_message(quoted))
         return message
 
+    async def _process_single_audio_pack(
+        self,
+        stickers: list[list[bytes, bool]],
+        sticker_audios: list,
+        pack_name: str,
+        publisher: str = "",
+        quoted: neonize_proto.Message | None = None,
+        audio_max_seconds: float = 10.0,
+    ) -> Message:
+        """
+        Process a single audio sticker pack chunk.
+
+        The pack is wrapped in an ``audioStickerPackMessage``
+        (FutureProofMessage) mirroring how single audio stickers are wrapped
+        in ``audioStickerMessage``.
+        """
+        pack = await self._make_sticker_pack(
+            stickers,
+            pack_name,
+            publisher,
+            sticker_audios=sticker_audios,
+            audio_max_seconds=audio_max_seconds,
+        )
+        if quoted:
+            pack.contextInfo.MergeFrom(self._make_quoted_message(quoted))
+        return Message(
+            audioStickerPackMessage=FutureProofMessage(message=Message(stickerPackMessage=pack))
+        )
+
     async def _upload_sticker(
-        self, sticker: bytes, animated: bool, zip_dict: dict
+        self,
+        sticker: bytes,
+        animated: bool,
+        zip_dict: dict,
+        audio: str | bytes | None = None,
+        *,
+        audio_max_seconds: float = 10.0,
     ) -> StickerPackMessage.Sticker:
         upload = await self.upload(sticker)
         b64 = base64.b64encode(upload.FileSHA256)
@@ -1443,13 +1503,50 @@ class NewAClient:
         # file_name = b64.decode("ascii") + ".webp"
         zip_dict.update({file_name: sticker})
         mimetype = magic.from_buffer(sticker, mime=True)
-        return StickerPackMessage.Sticker(
-            fileName=file_name,
-            isAnimated=animated,
-            accessibilityLabel="",
-            isLottie=False,
-            mimetype=mimetype,
-        )
+        sticker_kwargs = {
+            "fileName": file_name,
+            "isAnimated": animated,
+            "accessibilityLabel": "",
+            "isLottie": False,
+            "mimetype": mimetype,
+        }
+        if audio is not None:
+            # Sticker-pack sounds are capped at 256 KB by WhatsApp.
+            ogg, waveform, _seconds = await self._prepare_sticker_audio(
+                audio, audio_max_seconds, max_bytes=256 * 1024
+            )
+            audio_sha256 = hashlib.sha256(ogg).digest()
+            audio_name = base64.b64encode(audio_sha256).decode("ascii").replace("/", "-") + ".opus"
+            zip_dict.update({audio_name: ogg})
+            sticker_kwargs["audio"] = StickerPackMessage.Sticker.Audio(
+                fileName=audio_name,
+                fileSHA256=audio_sha256,
+                mimetype="audio/ogg; codecs=opus",
+                waveform=waveform,
+            )
+        return StickerPackMessage.Sticker(**sticker_kwargs)
+
+    async def _prepare_sticker_audio(
+        self, audio: str | bytes, max_seconds: float = 10.0, max_bytes: int | None = None
+    ) -> tuple[bytes, bytes, int]:
+        """
+        Trim/encode an audio source to Ogg/Opus for sticker use.
+
+        :param audio: Audio file path, URL or binary data.
+        :param max_seconds: Maximum duration in seconds, defaults to 10.
+        :param max_bytes: If given, raise ValueError when the encoded audio
+            exceeds this many bytes. Defaults to None (no limit).
+        :return: Tuple of (ogg bytes, waveform bytes, whole seconds).
+        """
+        audio_bytes = await get_bytes_from_name_or_url_async(audio)
+        async with AFFmpeg(audio_bytes) as ff:
+            ogg = await ff.trim_audio(max_seconds)
+            waveform, seconds = await ff.waveform(int(max_seconds))
+        if max_bytes is not None and len(ogg) > max_bytes:
+            raise ValueError(
+                f"Encoded sticker audio is {len(ogg)} bytes, exceeding the {max_bytes}-byte limit"
+            )
+        return ogg, waveform, seconds
 
     async def build_stickerpack_message(
         self,
@@ -1609,6 +1706,211 @@ class NewAClient:
             min_quality,
             trim,
             passthrough,
+        )
+        for msg in msgs:
+            response = await self.send_message(
+                to,
+                msg,
+                add_msg_secret=add_msg_secret,
+            )
+            responses.append(response)
+        return responses
+
+    async def build_audio_stickerpack_message(
+        self,
+        files: list,
+        audios: list,
+        quoted: neonize_proto.Message | None = None,
+        packname: str = "Sticker pack",
+        publisher: str = "",
+        crop: bool = False,
+        animated_gif: bool = False,
+        quality: int = 75,
+        compression_level: int = 4,
+        enforce_full_duration: bool = False,
+        min_quality: int = 30,
+        trim: float = 0,
+        passthrough: bool = False,
+        audio_max_seconds: float = 10.0,
+    ) -> list[Message]:
+        """Builds audio sticker-pack messages from image/video files and sounds.
+
+        Like ``build_stickerpack_message``, but each sticker may carry a sound
+        bundled into the pack ZIP. The packs are wrapped in an
+        ``audioStickerPackMessage`` (FutureProofMessage). Stickers are grouped
+        into packs of at most 60; invalid stickers larger than 1 MB are dropped
+        (along with their sound), and pack names are suffixed when more than
+        one pack is produced.
+
+        :param files: List of file paths, URLs or binary data of the stickers.
+        :type files: list
+        :param audios: List aligned by index with ``files``; each entry is an
+            audio file path, URL or binary data, or None for a silent sticker.
+        :type audios: list
+        :param quoted: Optional message to quote (reply to). Defaults to None.
+        :type quoted: Optional[Message], optional
+        :param packname: Name of the sticker pack. Defaults to "Sticker pack".
+        :type packname: str, optional
+        :param publisher: Publisher name embedded in the pack metadata. Defaults to "".
+        :type publisher: str, optional
+        :param crop: Whether to crop media into a square 512x512 frame. Defaults to False.
+        :type crop: bool, optional
+        :param animated_gif: Whether to preserve transparency so animated stickers keep working. Defaults to False.
+        :type animated_gif: bool, optional
+        :param quality: Directly set sticker quality, ranges from 0-100, defaults to 75.
+        :type quality: int, optional
+        :param compression_level: Directly set sticker processor compression_level, ranges from 1-6, defaults to 4.
+        :type compression_level: int, optional
+        :param enforce_full_duration: Keep the full sticker duration by lowering
+            quality, fps and scale instead of cutting the animation, defaults to False.
+        :type enforce_full_duration: bool, optional
+        :param min_quality: Lowest quality tried by ``enforce_full_duration``,
+            defaults to 30.
+        :type min_quality: int, optional
+        :param trim: Only use the first ``trim`` seconds of the sticker source
+            (clamped to the maximum). 0 means no trim. Ignored when ``passthrough``
+            is set, defaults to 0.
+        :type trim: float, optional
+        :param passthrough: Whether to convert media without resizing. Defaults to False.
+        :type passthrough: bool, optional
+        :param audio_max_seconds: Maximum duration of each sticker sound in
+            seconds, must be in (0, 10]. Defaults to 10.
+        :type audio_max_seconds: float, optional
+        :raises ValueError: If ``audios`` does not align with ``files``, if
+            ``audio_max_seconds`` is out of range, or if an encoded sound
+            exceeds the 256 KB sticker-pack sound limit.
+        :return: One ready-to-send message per audio sticker-pack chunk.
+        :rtype: List[Message]
+        """
+        if audios is None or len(audios) != len(files):
+            raise ValueError(
+                "audios must be a list aligned by index with files (use None for silent stickers)"
+            )
+        if not 0 < audio_max_seconds <= 10:
+            raise ValueError("audio_max_seconds must be in (0, 10]")
+
+        funcs = [
+            aio_convert_to_webp(
+                file,
+                packname,
+                publisher,
+                crop,
+                passthrough,
+                animated_gif,
+                quality,
+                compression_level,
+                enforce_full_duration,
+                min_quality,
+                trim,
+            )
+            for file in files
+        ]
+
+        stickers = await asyncio.gather(*funcs)
+        # Keep each sound paired with its sticker; dropping an invalid
+        # sticker also drops its sound.
+        paired = [
+            (sticker, audio)
+            for sticker, audio in zip(stickers, audios)
+            if len(sticker[0]) < 1000000
+        ]
+        CHUNK_SIZE = 60
+        chunks = [paired[i : i + CHUNK_SIZE] for i in range(0, len(paired), CHUNK_SIZE)]
+        tasks = []
+        total = len(chunks)
+        for idx, chunk in enumerate(chunks):
+            pack_suffix = f" ({idx + 1})" if total > 1 else ""
+            task = self._process_single_audio_pack(
+                stickers=[sticker for sticker, _audio in chunk],
+                sticker_audios=[audio for _sticker, audio in chunk],
+                pack_name=packname + pack_suffix,
+                publisher=publisher,
+                quoted=quoted,
+                audio_max_seconds=audio_max_seconds,
+            )
+            tasks.append(task)
+
+        return await asyncio.gather(*tasks)
+
+    async def send_audio_stickerpack(
+        self,
+        to: JID,
+        files: list,
+        audios: list,
+        quoted: neonize_proto.Message | None = None,
+        packname: str = "Sticker pack",
+        publisher: str = "",
+        crop: bool = False,
+        animated_gif: bool = False,
+        quality: int = 75,
+        compression_level: int = 4,
+        enforce_full_duration: bool = False,
+        min_quality: int = 30,
+        trim: float = 0,
+        passthrough: bool = False,
+        audio_max_seconds: float = 10.0,
+        add_msg_secret: bool = False,
+    ) -> list[SendResponse]:
+        """
+        Send an audio sticker pack to a specific JID.
+
+        :param to: The JID to send the sticker pack to.
+        :type to: JID
+        :param files: List of file paths, URLs or binary data of the stickers.
+        :type files: list
+        :param audios: List aligned by index with ``files``; each entry is an
+            audio file path, URL or binary data, or None for a silent sticker.
+        :type audios: list
+        :param quoted: The quoted message, if any, defaults to None.
+        :type quoted: Optional[Message], optional
+        :param packname: The name of the sticker pack, defaults to "Sticker pack".
+        :type packname: str, optional
+        :param publisher: The name of the publisher, defaults to "".
+        :type publisher: str, optional
+        :param crop: Whether to crop media into a square 512x512 frame, defaults to False.
+        :type crop: bool, optional
+        :param animated_gif: Ensure transparent media are properly processed, defaults to False.
+        :type animated_gif: bool, optional
+        :param quality: Directly set sticker quality, ranges from 0-100, defaults to 75.
+        :type quality: int, optional
+        :param compression_level: Directly set sticker processor compression_level, ranges from 1-6, defaults to 4.
+        :type compression_level: int, optional
+        :param enforce_full_duration: Keep the full sticker duration by lowering
+            quality, fps and scale instead of cutting the animation, defaults to False.
+        :type enforce_full_duration: bool, optional
+        :param min_quality: Lowest quality tried by ``enforce_full_duration``,
+            defaults to 30.
+        :type min_quality: int, optional
+        :param trim: Only use the first ``trim`` seconds of the sticker source
+            (clamped to the maximum). 0 means no trim. Ignored when ``passthrough``
+            is set, defaults to 0.
+        :type trim: float, optional
+        :param passthrough: Whether to convert media without resizing, defaults to False.
+        :type passthrough: bool, optional
+        :param audio_max_seconds: Maximum duration of each sticker sound in
+            seconds, must be in (0, 10]. Defaults to 10.
+        :type audio_max_seconds: float, optional
+        :param add_msg_secret: Whether to generate 32 random bytes for messageSecret inside MessageContextInfo before sending, defaults to False.
+        :type add_msg_secret: bool, optional
+        :return: A list of response(s) from the send message function.
+        :rtype: List[SendResponse]
+        """
+        responses = []
+        msgs = await self.build_audio_stickerpack_message(
+            files,
+            audios,
+            quoted=quoted,
+            packname=packname,
+            publisher=publisher,
+            crop=crop,
+            animated_gif=animated_gif,
+            quality=quality,
+            compression_level=compression_level,
+            enforce_full_duration=enforce_full_duration,
+            min_quality=min_quality,
+            trim=trim,
+            passthrough=passthrough,
+            audio_max_seconds=audio_max_seconds,
         )
         for msg in msgs:
             response = await self.send_message(
@@ -2232,10 +2534,7 @@ class NewAClient:
             if duration > 0:
                 max_seconds = min(duration, max_seconds)
 
-        audio_bytes = await get_bytes_from_name_or_url_async(audio)
-        async with AFFmpeg(audio_bytes) as ff:
-            ogg = await ff.trim_audio(max_seconds)
-            waveform, seconds = await ff.waveform(int(max_seconds))
+        ogg, waveform, seconds = await self._prepare_sticker_audio(audio, max_seconds)
         up = await self.upload(ogg)
 
         audio_msg = AudioMessage(
